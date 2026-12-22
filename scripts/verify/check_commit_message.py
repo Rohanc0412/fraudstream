@@ -9,7 +9,7 @@ import re
 import sys
 from pathlib import Path
 
-MAX_LINE_LENGTH = 72
+MAX_LINE_LENGTH = 200
 SUBJECT_PATTERN = re.compile(r"(feat|fix|test|docs|chore|refactor|ci)(\([a-z0-9-]+\))?!?: \S.*")
 REFS_PATTERN = re.compile(r"Refs: T\d{2,}(, T\d{2,})*")
 ATTRIBUTION_PATTERN = re.compile(

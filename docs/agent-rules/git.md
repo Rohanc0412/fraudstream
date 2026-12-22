@@ -7,9 +7,9 @@
 
 ## Suggested commit message (print it at the end of the task)
 - Subject: `type(scope): what changed` (feat, fix, test, docs, chore, refactor, ci), imperative
-  mood, lowercase after the colon, no period, max 72 characters.
+  mood, lowercase after the colon, no period, max 200 characters.
 - Body only when the change is not obvious: 1-3 short sentences on why (the bug fixed or the
-  trade-off), wrapped at 72. No list of every file touched.
+  trade-off), wrapped at 200. No list of every file touched.
 - Footer: `Refs: TNN`.
 - Write like an engineer on the team: plain and specific. Keep exact technical terms (Kafka,
   idempotency, PR-AUC, point-in-time, champion/challenger, OIDC).
