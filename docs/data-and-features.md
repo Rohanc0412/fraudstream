@@ -45,6 +45,8 @@ allowed.
 | `category` | Listed in `config/categories.yaml` |
 | `lat`, `merch_lat` | -90 to 90 |
 | `long`, `merch_long` | -180 to 180 |
+| `city_pop` | Whole number, 0 or more |
+| `dob` | Text in the form `YYYY-MM-DD` |
 | `is_fraud` | 0 or 1; the column is optional |
 
 All checks run before the function raises `DataValidationError`, which names each failed check and
@@ -87,3 +89,15 @@ fraud rates are in [Results](results.md#time-split).
 ## Labels
 
 ## Features
+
+`fraudstream.features.feature_engineering.compute_raw_features` computes the features that need no
+card history. The baseline uses only these.
+
+| Feature | Source columns | Meaning |
+| --- | --- | --- |
+| `amt` | `amt` | Amount in dollars |
+| `category` | `category` | Merchant category, as a categorical with every value in `config/categories.yaml` |
+| `hour` | `ts` | Hour of the day, 0 to 23 |
+| `age` | `ts`, `dob` | Age of the card holder in years when the transaction happens |
+| `city_pop` | `city_pop` | Population of the card holder's city |
+| `merchant_distance_km` | `lat`, `long`, `merch_lat`, `merch_long` | Haversine distance from the card holder to the merchant |

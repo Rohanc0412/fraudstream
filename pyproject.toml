@@ -22,7 +22,8 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "pyyaml>=6.0.5",
     "redis>=8.2.1",
-    "scikit-learn>=1.10.0",
+    # Pinned: Windows Smart App Control blocks a compiled file in 1.10.0 (ADR-0020).
+    "scikit-learn==1.8.0",
     "shap>=0.54.1",
     "uvicorn>=0.58.0",
 ]

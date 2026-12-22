@@ -23,6 +23,7 @@ DEFAULT_REPORT_DIR = Path("logs/validation")
 AMOUNT_RANGE = {"min_value": 0.01, "max_value": 50_000}
 LATITUDE_RANGE = {"min_value": -90, "max_value": 90}
 LONGITUDE_RANGE = {"min_value": -180, "max_value": 180}
+BIRTH_DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
 
 
 def load_categories(path: Path = CATEGORIES_PATH) -> list[str]:
@@ -53,6 +54,8 @@ class TxnSchema(pa.DataFrameModel):
     long: Series[float] = pa.Field(in_range=LONGITUDE_RANGE)
     merch_lat: Series[float] = pa.Field(in_range=LATITUDE_RANGE)
     merch_long: Series[float] = pa.Field(in_range=LONGITUDE_RANGE)
+    city_pop: Series[int] = pa.Field(ge=0)
+    dob: Series[str] = pa.Field(str_matches=BIRTH_DATE_PATTERN)
     # Unlabelled tables have no such column.
     is_fraud: Series[int] | None = pa.Field(isin=[0, 1])
 

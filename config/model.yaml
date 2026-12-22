@@ -1,0 +1,10 @@
+# Seed for every random step of training; the same seed and data give the same model.
+seed: 42
+# MLflow experiment that groups all training runs.
+experiment_name: fraud-scoring
+# Baseline on raw transaction columns. The values are fixed by hand, not tuned.
+baseline:
+  num_boost_round: 200 # Number of trees; fixed, so val is never used to stop training
+  learning_rate: 0.05 # Weight of each tree
+  num_leaves: 31 # Upper limit of leaves per tree
+  min_data_in_leaf: 100 # Fewest training rows in a leaf; higher values overfit less

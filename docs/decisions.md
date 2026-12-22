@@ -400,3 +400,75 @@ ends where the next one starts, and `replay` has no end. `split_by_time` raises 
 - The caller names the profile; nothing detects it from the data.
 - A table that covers only part of the period cannot be split.
 - Boundaries fall on midnight UTC, so one night of activity can span two splits.
+
+## ADR-0018: SQLite file as the offline MLflow store
+
+### Context
+
+Tests must log runs without a server. MLflow 3.19 refuses its old folder store (`./mlruns` with one
+file per value) unless an environment variable turns it back on, because it no longer maintains it.
+
+### Decision
+
+`--offline` logs to `mlruns/mlflow.db`, a SQLite file, and keeps artifacts in `mlruns/artifacts`. Git
+ignores the folder. Offline runs need no `.env`. The choice of store is in `clients/mlflow.py`.
+
+### Alternatives considered
+
+- The folder store with `MLFLOW_ALLOW_FILE_STORE=true`: plain files, but on an unmaintained path.
+- A mocked MLflow client: faster tests, but they would not prove that a logged model loads.
+
+### Consequences
+
+- The offline store has a model registry too, so later tasks can test aliases without a server.
+- Creating the SQLite tables adds a few seconds to the first offline run.
+- MLflow's logging functions use one store per process, so tests must reset it.
+
+## ADR-0019: Untuned baseline on raw features
+
+### Context
+
+Later models need a score to beat. The score is only useful if it is simple, repeatable and not
+fitted to the data it is measured on.
+
+### Decision
+
+The baseline is LightGBM on six features that need no card history. Its settings and seed are in
+`config/model.yaml`. The number of trees is fixed, and fraud rows get no extra weight. LightGBM runs
+in deterministic mode. The model is a native `Booster`, which MLflow stores as text.
+
+### Alternatives considered
+
+- Early stopping on `val`: picks a good number of trees, but `val_pr_auc` would then be too high.
+- Weighting fraud rows: common for rare classes, but it distorts the predicted probabilities.
+- The scikit-learn wrapper `LGBMClassifier`: familiar, but it is stored as a serialized Python object.
+
+### Consequences
+
+- The gain from card history and tuning can be measured against `val_pr_auc`.
+- The same data, seed and LightGBM version give the same score.
+- The model stores its category list, so a new category needs retraining.
+
+## ADR-0020: scikit-learn pinned to 1.8.0
+
+### Context
+
+Windows Smart App Control blocks `_pairwise_fast`, a compiled file in scikit-learn 1.10.0. Importing
+`sklearn.metrics` then fails, and with it training and `make verify`. Every command must work on
+Windows and in Linux CI.
+
+### Decision
+
+`pyproject.toml` requires exactly `scikit-learn==1.8.0`, which loads on the same machine.
+
+### Alternatives considered
+
+- Turning off Smart App Control: works at once, but weakens protection of the whole computer.
+- Developing in WSL2: keeps 1.10.0, but moves the whole setup to Linux.
+- Computing PR-AUC in this project: avoids the import, but duplicates a tested function.
+
+### Consequences
+
+- Windows and Linux use the same version.
+- Fixes in newer versions do not arrive until someone changes the pin and tests it on Windows.
+- Smart App Control can still block a file of another package.
