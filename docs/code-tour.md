@@ -16,6 +16,9 @@ Purpose: map each concept to the file and function that implements it.
 | Error hierarchy | `exceptions.py` | `FraudStreamError` | One base class to catch |
 | Event-time clock | `sim_clock.py` | `SimClock.advance` | Keeps the latest time, under a lock |
 | Wall-clock ban | `tests/unit/test_sim_clock.py` | `find_wall_clock_reads` | Reads the syntax tree |
+| Ingestion | `data/ingest.py` | `ingest` | CSV files to one sorted Parquet file |
+| Card pseudonyms | `data/ingest.py` | `compute_card_id` | HMAC-SHA256 with a secret salt |
+| Dataset download | `Makefile` | `data` | Kaggle CLI; folder renamed when complete |
 | Test data | `tests/fixtures/generate_sparkov_fixture.py` | `write_fixture` | Seeded, same bytes |
 | Local service stack | `docker-compose.yml` | `services` | Health-gated start, named volumes |
 | MLflow server image | `deploy/docker/mlflow.Dockerfile` | `build` stage | Installs from `uv.lock` |
