@@ -6,14 +6,16 @@ Purpose: explain the components, how data moves between them, and what is built 
 
 This is the target design. Ingestion, table validation, the time split, baseline training, the local
 services, client factories, settings, logging and the event-time clock exist today. The features
-from card history and the stores for card state exist, but no pipeline stage uses them yet. Baseline
-training validates and splits the ingested table, then logs a run to MLflow. It registers no model
-yet.
+from card history and the stores for card state exist too. The batch feature builder uses them to
+write the feature table, which no training stage reads yet. Baseline training validates and splits
+the ingested table, then logs a run to MLflow. It registers no model yet.
 
 ```mermaid
 flowchart LR
     csv[Sparkov CSV files] --> ingest[Ingestion]
     ingest -->|transactions.parquet, card_id only| split[Time split]
+    ingest -->|transactions.parquet| builder[Batch feature builder]
+    builder -->|feature table| training
     split -->|train, val, holdout| training
     split -->|replay| replayer
     replayer[Transaction replayer] -->|transactions, keyed by card_id| scorer[Scoring consumer]
@@ -33,8 +35,9 @@ flowchart LR
 | Ingestion | `src/fraudstream/data/ingest.py` | Built |
 | Table validation | `src/fraudstream/data/schemas.py` | Built |
 | Time split | `src/fraudstream/data/time_split.py` | Built |
-| Feature logic | `src/fraudstream/features/feature_engineering.py` | Built; only the raw features are in use |
-| Card state stores | `src/fraudstream/features/state_store.py` | Built; not in use yet |
+| Feature logic | `src/fraudstream/features/feature_engineering.py` | Built; models use only the raw features |
+| Card state stores | `src/fraudstream/features/state_store.py` | Built; only the batch builder uses one |
+| Batch feature builder | `src/fraudstream/features/batch_feature_builder.py` | Built; no model reads its table yet |
 | Baseline training | `src/fraudstream/training/train_baseline.py` | Built |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Local services | `docker-compose.yml` | Built |

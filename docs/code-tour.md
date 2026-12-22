@@ -28,6 +28,9 @@ Purpose: map each concept to the file and function that implements it.
 | Card state as JSON | `features/feature_engineering.py` | `CardState.to_dict` | Exact round trip |
 | Card state storage | `features/state_store.py` | `RedisStore` | JSON per card, expires after 8 days |
 | Features with stored state | `features/state_store.py` | `process` | Get, compute, update, put |
+| Feature table | `features/batch_feature_builder.py` | `compute_feature_table` | `process` on every row, in time order |
+| Feature table cache | `features/batch_feature_builder.py` | `compute_cache_key` | Hash of input file and split profile |
+| Leakage test | `tests/unit/features/test_batch_feature_builder.py` | `test_compute_feature_table_*` | Recomputes from prior rows only |
 | Store parity test | `tests/parity/test_state_stores.py` | `test_process_*` | 1,000 events, both stores |
 | Distance to merchant | `features/feature_engineering.py` | `compute_haversine_km` | Haversine formula |
 | Baseline training | `training/train_baseline.py` | `fit_baseline` | LightGBM, fixed settings and seed |

@@ -12,9 +12,9 @@ DOCS_CHECKS := docs-build docs-style docs-links
 KAGGLE := uv run kaggle
 
 .DEFAULT_GOAL := help
-.PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data train-baseline \
+.PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
 	verify verify-stack verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
-	verify-t07 verify-t08 verify-t09 verify-t09-stack
+	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -77,12 +77,15 @@ data/raw data/baf:
 	$(KAGGLE) datasets download $(DATASET) --path $@.partial --unzip && \
 	mv $@.partial $@
 
+features: ## Build the feature table for training (needs ingested data)
+	uv run python -m fraudstream.features.batch_feature_builder
+
 # MLflow prints an emoji with the run link, which fails on Windows when the output is redirected.
 train-baseline: export PYTHONUTF8 := 1
 train-baseline: ## Train the baseline model and log it to MLflow (needs make up and ingested data)
 	uv run python -m fraudstream.training.train_baseline
 
-verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 ## Run every check that needs no running services
+verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 ## Run every check that needs no running services
 
 verify-stack: verify-t02 verify-t09-stack ## Run every check that needs running services
 
@@ -120,3 +123,6 @@ verify-t09: ## Verify that the memory and Redis state stores give the same featu
 
 verify-t09-stack: ## Repeat the state store comparison with the real Redis (needs make up)
 	uv run pytest -q -m integration tests/parity/test_state_stores.py
+
+verify-t10: ## Verify the feature table on the test fixture
+	uv run pytest -q tests/unit/features/test_batch_feature_builder.py

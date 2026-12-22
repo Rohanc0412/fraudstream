@@ -23,14 +23,13 @@ from sklearn.metrics import average_precision_score  # type: ignore[import-untyp
 from fraudstream.clients.mlflow import select_experiment, select_offline_experiment
 from fraudstream.data.ingest import DEFAULT_OUTPUT_PATH
 from fraudstream.data.schemas import validate
-from fraudstream.data.time_split import split_by_time
+from fraudstream.data.time_split import DEFAULT_PROFILE, split_by_time
 from fraudstream.features.feature_engineering import compute_raw_features
 from fraudstream.logging_config import get_logger
 from fraudstream.settings import Settings
 
 MODEL_CONFIG_PATH = Path("config/model.yaml")
 OFFLINE_STORE_DIR = Path("mlruns")
-DEFAULT_PROFILE = "sparkov"
 RUN_NAME = "baseline"
 MODEL_NAME = "model"
 # Without these, the result can depend on the number of threads and on timing.

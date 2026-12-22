@@ -16,6 +16,7 @@ Run `make help` for the full list.
 | `uv run python tests/fixtures/generate_sparkov_fixture.py` | Regenerate the test fixture |
 | `make data` | Download the Kaggle datasets into `data/raw` and `data/baf` |
 | `uv run python -m fraudstream.data.ingest` | Build `data/processed/transactions.parquet` |
+| `make features` | Build the feature table in `data/processed/features`, or reuse it |
 | `make up` | Start the local services and wait until all are healthy |
 | `make train-baseline` | Train the baseline and log it to the MLflow server |
 | `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
@@ -100,6 +101,8 @@ The services listen on 127.0.0.1 only.
 | `Application Control policy has blocked this file` | Smart App Control blocks a package file | See below |
 | `cannot import name 'infer_dtype_from_object'` | pandas 3.1 or later with Evidently | Run `uv sync` (ADR-0021) |
 | `ClockNotStartedError` | Event time was read before the first event | Call `advance` first |
+| Features ignore a change to the feature code | The cached table is reused | Delete `data/processed/features` |
+| `FileNotFoundError` for `transactions.parquet` | Data not ingested | Run the ingest command |
 | Cards lose their history in Redis | No update for 8 days, also while Redis is stopped | Replay from the start |
 | Fixture test fails | The CSV and its generator differ | Regenerate the fixture |
 | Hygiene check: outside the layout | The file has no place in the AGENTS.md tree | Move it |
