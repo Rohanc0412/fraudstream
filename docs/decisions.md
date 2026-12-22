@@ -374,3 +374,29 @@ limits are constants next to the schema: they define valid data and are not tune
 - A new category fails validation until it is added to the config file.
 - Reports pile up in `logs/validation` until someone deletes them.
 - Importing the module fails outside the repository root, where `config/` is not found.
+
+## ADR-0017: Split boundaries as start dates in config
+
+### Context
+
+ADR-0006 requires splits by time. The real data covers two years and the test fixture 60 days, so
+they need different boundaries. A gap or overlap between splits would lose rows or leak the future.
+
+### Decision
+
+`config/split.yaml` holds one profile per dataset, with only the first day of each split. A split
+ends where the next one starts, and `replay` has no end. `split_by_time` raises if a row comes before
+`train` or if a split would be empty.
+
+### Alternatives considered
+
+- A start and an end for each split: easier to read, but the two can leave gaps or overlap.
+- Fractions of the rows: fit any dataset, but the boundaries move whenever the data changes.
+- Return empty splits: accepts partial data, but the wrong profile would go unnoticed.
+
+### Consequences
+
+- Gaps and overlaps cannot be configured.
+- The caller names the profile; nothing detects it from the data.
+- A table that covers only part of the period cannot be split.
+- Boundaries fall on midnight UTC, so one night of activity can span two splits.

@@ -4,13 +4,16 @@ Purpose: explain the components, how data moves between them, and what is built 
 
 ## Data flow
 
-This is the target design. Ingestion, table validation, the local services, client factories,
-settings, logging and the event-time clock exist today. No stage calls the validation yet.
+This is the target design. Ingestion, table validation, the time split, the local services, client
+factories, settings, logging and the event-time clock exist today. No stage calls the validation or
+the split yet.
 
 ```mermaid
 flowchart LR
     csv[Sparkov CSV files] --> ingest[Ingestion]
-    ingest -->|transactions.parquet, card_id only| replayer
+    ingest -->|transactions.parquet, card_id only| split[Time split]
+    split -->|train, val, holdout| training
+    split -->|replay| replayer
     replayer[Transaction replayer] -->|transactions, keyed by card_id| scorer[Scoring consumer]
     scorer <-->|card state, canary_pct| redis[(Redis)]
     registry[MLflow registry] -->|champion, challenger| scorer
@@ -27,6 +30,7 @@ flowchart LR
 | --- | --- | --- |
 | Ingestion | `src/fraudstream/data/ingest.py` | Built |
 | Table validation | `src/fraudstream/data/schemas.py` | Built |
+| Time split | `src/fraudstream/data/time_split.py` | Built |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Local services | `docker-compose.yml` | Built |
 | Event-time clock | `src/fraudstream/sim_clock.py` | Built |

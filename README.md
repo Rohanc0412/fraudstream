@@ -4,8 +4,8 @@ FraudStream scores card transactions for fraud as they arrive on a Kafka stream.
 drift, retrains when the data changes, and releases a new model only after a promotion gate, a
 shadow run and a canary, with automatic rollback.
 
-**Status:** the local service stack, client factories, event-time clock, data ingestion, test data and
-quality checks exist. Training, streaming and serving are not built yet.
+**Status:** the local service stack, client factories, event-time clock, data ingestion, time-based
+splits, test data and quality checks exist. Training, streaming and serving are not built yet.
 
 ## Quickstart
 

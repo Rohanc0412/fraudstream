@@ -1,8 +1,17 @@
 """Fixtures shared by every test."""
 
+import pandas as pd
 import pytest
 
+from fraudstream.data.ingest import pseudonymize_transactions, read_transactions
 from fraudstream.settings import Settings
+from tests.fixtures.generate_sparkov_fixture import FIXTURE_PATH
+
+
+@pytest.fixture(scope="session")
+def clean() -> pd.DataFrame:
+    """The committed fixture in the form that ingestion writes; tests must not modify it."""
+    return pseudonymize_transactions(read_transactions(FIXTURE_PATH), "test-salt")
 
 
 @pytest.fixture

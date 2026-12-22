@@ -69,6 +69,21 @@ name starts with `fraud_`, whatever the label. Use `trans_date_trans_time` as ev
 
 ## Splits
 
+`fraudstream.data.time_split.split_by_time(df, profile)` puts every row in exactly one split by `ts`.
+The boundaries are in `config/split.yaml`, one profile per dataset. A split starts at 00:00 UTC on its
+first day and ends where the next one starts; `replay` has no end.
+
+| Split | `sparkov` profile (real data) | `fixture` profile | Use |
+| --- | --- | --- | --- |
+| `train` | 2019-01-01 to 2019-12-31 | 2019-01-01 to 2019-01-30 | Fit models |
+| `val` | 2020-01-01 to 2020-03-31 | 2019-01-31 to 2019-02-09 | Tune parameters and thresholds |
+| `holdout` | 2020-04-01 to 2020-06-30 | 2019-02-10 to 2019-02-19 | Final offline evaluation |
+| `replay` | From 2020-07-01 | From 2019-02-20 | Live stream |
+
+The function raises `DataValidationError` if a row has no time or one before `train` starts, or if a
+split would be empty. An empty split usually means the profile belongs to other data. Row counts and
+fraud rates are in [Results](results.md#time-split).
+
 ## Labels
 
 ## Features
