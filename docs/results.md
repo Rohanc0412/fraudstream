@@ -27,3 +27,18 @@ Measured on 2026-12-22 on the same machine.
 
 Fraud makes up 1% of the test rows. The score only shows that the fixture has a pattern to learn;
 it says nothing about results on real data.
+
+## Ingestion
+
+Measured on 2026-12-22 on the same machine, from both Sparkov files.
+
+| Measurement | Value |
+| --- | --- |
+| Rows read and rows written | 1,852,394 |
+| Distinct cards | 999 |
+| Fraud | 9,651 rows (0.52%) |
+| Period of `ts` | 2019-01-01 00:00:18 to 2020-12-31 23:59:34 |
+| Size of `transactions.parquet` | 138.8 MB |
+
+Every `trans_num` is unique, rows are in time order, no value is missing, and no value equals a source
+card number.

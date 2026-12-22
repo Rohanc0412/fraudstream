@@ -4,6 +4,32 @@ Purpose: describe the source data, the time-based splits, the labels and every f
 
 ## Source data
 
+`make data` downloads two Kaggle datasets. Git ignores `data/`.
+
+| Dataset | Folder | Use |
+| --- | --- | --- |
+| `kartik2112/fraud-detection` (Sparkov) | `data/raw` | Training and the replayed stream |
+| `sgpjesus/bank-account-fraud-dataset-neurips-2022` (BAF) | `data/baf` | Drift benchmark |
+
+### Ingestion
+
+`uv run python -m fraudstream.data.ingest` combines `fraudTrain.csv` and `fraudTest.csv` into
+`data/processed/transactions.parquet`. Every row is kept, ordered by `ts` and then `trans_num`.
+
+| Source column | Output |
+| --- | --- |
+| `trans_date_trans_time` | `ts`, read as UTC because the files name no timezone |
+| `cc_num` | `card_id`, the HMAC-SHA256 of the number with `CARD_ID_SALT` as key, in hexadecimal |
+| `first`, `last`, `street` | Dropped |
+| Unnamed row number | Dropped; it restarts in each file |
+| All others | Unchanged |
+
+Ingestion stops with `DataValidationError` if a needed column is missing, a card number is not all
+digits, a time is malformed, or a `trans_num` is missing or repeated.
+
+Some coordinates in the real files have long decimals, such as `49.159046999999994`. A search for
+13 to 19 digits finds them, but they are not card numbers.
+
 ### Test fixture
 
 Unit tests read `tests/fixtures/sparkov_small.csv`, never the real files. The generator next to it

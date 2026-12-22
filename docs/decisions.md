@@ -298,3 +298,50 @@ settings for the pipeline, not for test data.
 
 - The repository grows by 4.4 MB, and again by the compressed size each time the data changes.
 - Fraud is easier to find than in real data, so scores on the fixture say nothing about the model.
+
+## ADR-0014: Keyed hash for card_id
+
+### Context
+
+`card_id` must be the same in every run but must not reveal the card number (ADR-0006). There are few
+enough possible card numbers to hash them all and look up the result.
+
+### Decision
+
+`card_id` is the HMAC-SHA256 of the card number, keyed with `CARD_ID_SALT`. The salt is a required
+setting without a default. Ingestion reads card numbers as text and drops them with the name and
+street columns.
+
+### Alternatives considered
+
+- Plain SHA-256: needs no secret, but anyone can test guesses against it.
+- Random identifiers with a lookup table: nothing to guess, but the table holds the card numbers.
+- Encryption: reversible, and nothing needs the number back.
+
+### Consequences
+
+- A new salt changes every `card_id`, so data ingested before no longer matches.
+- Anyone with the salt can test guesses, so it must stay as private as a password.
+- City, job, date of birth and coordinates remain, so the output is pseudonymous, not anonymous.
+
+## ADR-0015: Datasets downloaded with the locked Kaggle CLI
+
+### Context
+
+The datasets are too large for Git. An interrupted download can leave files that look complete.
+
+### Decision
+
+`make data` runs the Kaggle CLI, a development dependency in `uv.lock`. Each dataset goes to a
+`.partial` folder that gets its final name when the download succeeds. A folder that exists is
+skipped.
+
+### Alternatives considered
+
+- `uvx kaggle`: keeps the project smaller, but leaves the tool's own dependencies unlocked.
+- Checking for each file by name: catches a deleted file, but not one cut short.
+
+### Consequences
+
+- To download a dataset again, delete its folder first.
+- An empty `data/raw` or `data/baf` also counts as present.

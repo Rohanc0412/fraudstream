@@ -9,10 +9,11 @@ JSCPD := npx --yes jscpd@5.4.4
 MARKDOWNLINT := npx --yes markdownlint-cli2@0.25.0
 LINT_CHECKS := lint-ruff lint-format lint-types lint-dead-code lint-duplication lint-hygiene
 DOCS_CHECKS := docs-build docs-style docs-links
+KAGGLE := uv run kaggle
 
 .DEFAULT_GOAL := help
-.PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down verify \
-	verify-stack verify-t01 verify-t02 verify-t03
+.PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data \
+	verify verify-stack verify-t01 verify-t02 verify-t03 verify-t04
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -62,7 +63,20 @@ up: ## Start the local services and wait until all are healthy
 down: ## Stop the local services and keep their data
 	docker compose down
 
-verify: verify-t01 verify-t03 ## Run every check that needs no running services
+data: data/raw data/baf ## Download the Kaggle datasets, skipping folders that exist
+
+data/raw: DATASET := kartik2112/fraud-detection
+data/baf: DATASET := sgpjesus/bank-account-fraud-dataset-neurips-2022
+
+# The folder gets its final name last, so an interrupted download is never taken for a complete one.
+# One && chain, because Make on Windows runs a plain command without Bash, and rm and mv exist only
+# there.
+data/raw data/baf:
+	rm -rf $@.partial && \
+	$(KAGGLE) datasets download $(DATASET) --path $@.partial --unzip && \
+	mv $@.partial $@
+
+verify: verify-t01 verify-t03 verify-t04 ## Run every check that needs no running services
 
 verify-stack: verify-t02 ## Run every check that needs running services
 
@@ -78,3 +92,6 @@ verify-t02: ## Verify that every local service answers (needs make up)
 
 verify-t03: ## Verify the test fixture and the event-time clock
 	uv run pytest -q tests/unit/fixtures tests/unit/test_sim_clock.py
+
+verify-t04: ## Verify ingestion on the test fixture
+	uv run pytest -q tests/unit/data/test_ingest.py

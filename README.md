@@ -4,8 +4,8 @@ FraudStream scores card transactions for fraud as they arrive on a Kafka stream.
 drift, retrains when the data changes, and releases a new model only after a promotion gate, a
 shadow run and a canary, with automatic rollback.
 
-**Status:** the local service stack, client factories, event-time clock, test data and quality checks
-exist. Data ingestion, training, streaming and serving are not built yet.
+**Status:** the local service stack, client factories, event-time clock, data ingestion, test data and
+quality checks exist. Training, streaming and serving are not built yet.
 
 ## Quickstart
 
@@ -16,9 +16,11 @@ Windows, install Git for Windows in its default folder; Make runs its recipes in
 uv sync                    # create .venv with the locked dependencies
 uv run pre-commit install  # turn on the commit hooks
 make verify                # run every check that needs no running services
-cp .env.example .env       # then change the two passwords
+cp .env.example .env       # then change the two passwords and CARD_ID_SALT
 make up                    # start the local services and wait until they are healthy
 make verify-stack          # check that every service answers
+make data                  # download the Kaggle datasets
+uv run python -m fraudstream.data.ingest  # build the Parquet file
 make down                  # stop the services and keep their data
 make help                  # list all commands
 ```

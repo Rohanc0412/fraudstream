@@ -14,6 +14,8 @@ Run `make help` for the full list.
 | `make test` | Run the tests and enforce the 80% coverage floor |
 | `make verify` | Run every check that needs no running services |
 | `uv run python tests/fixtures/generate_sparkov_fixture.py` | Regenerate the test fixture |
+| `make data` | Download the Kaggle datasets into `data/raw` and `data/baf` |
+| `uv run python -m fraudstream.data.ingest` | Build `data/processed/transactions.parquet` |
 | `make up` | Start the local services and wait until all are healthy |
 | `make down` | Stop the local services and keep their data |
 | `make verify-stack` | Run every check that needs running services |
@@ -26,10 +28,14 @@ Run `make help` for the full list.
 `make docs-check` also needs [lychee](https://github.com/lycheeverse/lychee) on PATH. On Windows,
 run `winget install lycheeverse.lychee`, then open a new terminal.
 
+`make data` skips a folder that exists; delete the folder to download it again. If Kaggle asks for a
+login, create an API token in your Kaggle account settings and save it as `~/.kaggle/access_token`.
+
 ## Environment variables
 
-Copy `.env.example` to `.env` and change both passwords before the first `make up`. Every variable
-is required.
+Copy `.env.example` to `.env` and change both passwords before the first `make up`. Set
+`CARD_ID_SALT` before the first ingest and keep it: a new value changes every `card_id`. Every
+variable is required.
 
 | Variable | Use |
 | --- | --- |
@@ -40,6 +46,7 @@ is required.
 | `PREFECT_API_URL` | Prefect API, ending in `/api` |
 | `PROMETHEUS_URL` | Prometheus server |
 | `GRAFANA_URL` | Grafana server |
+| `CARD_ID_SALT` | Secret key that turns card numbers into `card_id` |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD` | Postgres superuser; Docker Compose only |
 | `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | Grafana login; Docker Compose only |
 
@@ -72,6 +79,7 @@ The services listen on 127.0.0.1 only.
 | `UnicodeEncodeError` from MLflow on Windows | Redirected output is not UTF-8 | Set `PYTHONUTF8=1` |
 | Make cannot start Bash on Windows | Git is not in its default folder | `make SHELL=<path to bash.exe>` |
 | `lychee: command not found` | lychee is not installed | See [Commands](#commands) |
+| `FileNotFoundError` for `fraudTrain.csv` | No data, or an empty `data/raw` | Delete `data/raw`, run `make data` |
 | `ClockNotStartedError` | Event time was read before the first event | Call `advance` first |
 | Fixture test fails | The CSV and its generator differ | Regenerate the fixture |
 | Hygiene check: outside the layout | The file has no place in the AGENTS.md tree | Move it |

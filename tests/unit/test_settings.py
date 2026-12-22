@@ -15,6 +15,7 @@ ENVIRONMENT = {
     "PREFECT_API_URL": "http://prefect:4200/api",
     "PROMETHEUS_URL": "http://prometheus:9090",
     "GRAFANA_URL": "http://grafana:3000",
+    "CARD_ID_SALT": "not-a-real-salt",
 }
 
 ENV_EXAMPLE = Path(__file__).parents[2] / ".env.example"
@@ -39,8 +40,11 @@ def test_settings_from_environment_reads_values() -> None:
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("environment")
-def test_settings_repr_hides_password() -> None:
-    assert "not-a-real-password" not in repr(Settings(_env_file=None))
+def test_settings_repr_hides_secrets() -> None:
+    text = repr(Settings(_env_file=None))
+
+    assert "not-a-real-password" not in text
+    assert "not-a-real-salt" not in text
 
 
 @pytest.mark.unit
@@ -48,6 +52,14 @@ def test_settings_missing_variable_raises(environment: pytest.MonkeyPatch) -> No
     environment.delenv("POSTGRES_DSN")
 
     with pytest.raises(ValidationError, match="postgres_dsn"):
+        Settings(_env_file=None)
+
+
+@pytest.mark.unit
+def test_settings_empty_card_id_salt_raises(environment: pytest.MonkeyPatch) -> None:
+    environment.setenv("CARD_ID_SALT", "")
+
+    with pytest.raises(ValidationError, match="card_id_salt"):
         Settings(_env_file=None)
 
 
