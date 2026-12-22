@@ -20,6 +20,8 @@ Purpose: map each concept to the file and function that implements it.
 | Card pseudonyms | `data/ingest.py` | `compute_card_id` | HMAC-SHA256 with a secret salt |
 | Table contract | `data/schemas.py` | `TxnSchema` | Pandera model; categories from `config/` |
 | Table validation | `data/schemas.py` | `validate` | Runs all checks, then writes one report |
+| Time-based splits | `data/time_split.py` | `split_by_time` | Compares `ts` with split starts |
+| Split boundaries | `data/time_split.py` | `load_split_starts` | Reads and checks `config/split.yaml` |
 | Dataset download | `Makefile` | `data` | Kaggle CLI; folder renamed when complete |
 | Test data | `tests/fixtures/generate_sparkov_fixture.py` | `write_fixture` | Seeded, same bytes |
 | Local service stack | `docker-compose.yml` | `services` | Health-gated start, named volumes |

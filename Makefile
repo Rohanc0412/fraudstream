@@ -13,7 +13,7 @@ KAGGLE := uv run kaggle
 
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data \
-	verify verify-stack verify-t01 verify-t02 verify-t03 verify-t04 verify-t05
+	verify verify-stack verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -76,7 +76,7 @@ data/raw data/baf:
 	$(KAGGLE) datasets download $(DATASET) --path $@.partial --unzip && \
 	mv $@.partial $@
 
-verify: verify-t01 verify-t03 verify-t04 verify-t05 ## Run every check that needs no running services
+verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 ## Run every check that needs no running services
 
 verify-stack: verify-t02 ## Run every check that needs running services
 
@@ -98,3 +98,6 @@ verify-t04: ## Verify ingestion on the test fixture
 
 verify-t05: ## Verify table validation on clean and corrupted copies of the fixture
 	uv run pytest -q tests/unit/data/test_schemas.py
+
+verify-t06: ## Verify the time-based splits on the test fixture
+	uv run pytest -q tests/unit/data/test_time_split.py

@@ -7,19 +7,11 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from fraudstream.data.ingest import pseudonymize_transactions, read_transactions
 from fraudstream.data.schemas import validate
 from fraudstream.exceptions import DataValidationError
-from tests.fixtures.generate_sparkov_fixture import FIXTURE_PATH
 
 ROW = 100
 Corruption = Callable[[pd.DataFrame], pd.DataFrame]
-
-
-@pytest.fixture(scope="module")
-def clean() -> pd.DataFrame:
-    """The committed fixture in the form that ingestion writes; tests must not modify it."""
-    return pseudonymize_transactions(read_transactions(FIXTURE_PATH), "test-salt")
 
 
 def set_value(column: str, value: object) -> Corruption:

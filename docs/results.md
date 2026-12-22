@@ -44,3 +44,18 @@ Measured on 2026-12-22 on the same machine, from both Sparkov files.
 
 Every `trans_num` is unique, rows are in time order, no value is missing, and no value equals a source
 card number.
+
+## Time split
+
+Measured on 2026-12-22 on the same machine, with `transactions.parquet` and the `sparkov` profile.
+
+| Split | Rows | Fraud rows | Fraud rate |
+| --- | --- | --- | --- |
+| `train` | 924,850 | 5,220 | 0.56% |
+| `val` | 172,843 | 1,123 | 0.65% |
+| `holdout` | 229,040 | 1,296 | 0.57% |
+| `replay` | 525,661 | 2,012 | 0.38% |
+
+The rows add up to the 1,852,394 in the file, and no `trans_num` is in two splits. Splitting takes
+0.4 s (single run, file already in memory). Fraud is rarer in `replay` than in the splits used for
+training and evaluation.

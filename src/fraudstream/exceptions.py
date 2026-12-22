@@ -14,3 +14,7 @@ class DataValidationError(FraudStreamError):
 
 class ClockNotStartedError(FraudStreamError):
     """Raised when event time is read before the first event has set it."""
+
+
+class ConfigurationError(FraudStreamError):
+    """Raised when a file in config/ lacks a requested entry or holds invalid values."""

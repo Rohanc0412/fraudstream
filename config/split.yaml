@@ -1,0 +1,14 @@
+# First day of each split at 00:00 UTC. A split ends where the next one starts; replay has no end.
+profiles:
+  # The full Sparkov data, 2019-01-01 to 2020-12-31.
+  sparkov:
+    train: 2019-01-01 # Fits models; 12 months
+    val: 2020-01-01 # Tunes hyperparameters and thresholds; 3 months
+    holdout: 2020-04-01 # Final offline evaluation; 3 months
+    replay: 2020-07-01 # Replayed as the live stream; the rest
+  # The 60 days of tests/fixtures/sparkov_small.csv.
+  fixture:
+    train: 2019-01-01 # 30 days
+    val: 2019-01-31 # 10 days
+    holdout: 2019-02-10 # 10 days
+    replay: 2019-02-20 # The rest, 10 days

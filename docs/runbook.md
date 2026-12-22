@@ -86,6 +86,9 @@ The services listen on 127.0.0.1 only.
 | `FileNotFoundError` for `fraudTrain.csv` | No data, or an empty `data/raw` | Delete `data/raw`, run `make data` |
 | `DataValidationError` with a report path | A table broke `TxnSchema` | Read the CSV report it names |
 | `FileNotFoundError` for `categories.yaml` | Not started in the repository root | Change folder |
+| `FileNotFoundError` for `split.yaml` | Not started in the repository root | Change folder |
+| `ConfigurationError` naming a profile | Profile missing or invalid | Fix `config/split.yaml` |
+| `DataValidationError`: profile leaves splits empty | Profile and data differ | Use the right profile |
 | `ClockNotStartedError` | Event time was read before the first event | Call `advance` first |
 | Fixture test fails | The CSV and its generator differ | Regenerate the fixture |
 | Hygiene check: outside the layout | The file has no place in the AGENTS.md tree | Move it |
