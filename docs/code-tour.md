@@ -26,6 +26,9 @@ Purpose: map each concept to the file and function that implements it.
 | Card-history features | `features/feature_engineering.py` | `compute_features` | Pure; reads prior events only |
 | Card state | `features/feature_engineering.py` | `update_state` | New state, 7 days of events |
 | Card state as JSON | `features/feature_engineering.py` | `CardState.to_dict` | Exact round trip |
+| Card state storage | `features/state_store.py` | `RedisStore` | JSON per card, expires after 8 days |
+| Features with stored state | `features/state_store.py` | `process` | Get, compute, update, put |
+| Store parity test | `tests/parity/test_state_stores.py` | `test_process_*` | 1,000 events, both stores |
 | Distance to merchant | `features/feature_engineering.py` | `compute_haversine_km` | Haversine formula |
 | Baseline training | `training/train_baseline.py` | `fit_baseline` | LightGBM, fixed settings and seed |
 | Run logging | `training/train_baseline.py` | `log_baseline_run` | Parameters, `val_pr_auc`, model |

@@ -127,3 +127,8 @@ in `1h` and one 3,601 seconds ago does not. The transaction being scored never c
 days, the time of the latest one, and the number and total amount of all transactions ever.
 `update_state` returns a new state with the transaction added. Call it after `compute_features`, in
 event-time order for each card.
+
+`fraudstream.features.state_store` keeps the states between transactions, in memory or in Redis.
+`process(txn, store)` runs the whole sequence: load the state, compute the features, store the new
+state. In Redis, a card with no transaction for 8 days of real time loses its state, so its next
+transaction gets the values in the "Without history" column.

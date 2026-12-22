@@ -21,6 +21,7 @@ Run `make help` for the full list.
 | `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
 | `make down` | Stop the local services and keep their data |
 | `make verify-stack` | Run every check that needs running services |
+| `uv run pytest -q -m integration` | Run the tests that need `make up`; plain `pytest` leaves them out |
 | `docker compose logs <service>` | Read the logs of one service |
 | `docker compose build mlflow` | Rebuild the MLflow image after `uv.lock` changes |
 | `docker compose down --volumes` | Stop the services and delete all their data |
@@ -99,6 +100,7 @@ The services listen on 127.0.0.1 only.
 | `Application Control policy has blocked this file` | Smart App Control blocks a package file | See below |
 | `cannot import name 'infer_dtype_from_object'` | pandas 3.1 or later with Evidently | Run `uv sync` (ADR-0021) |
 | `ClockNotStartedError` | Event time was read before the first event | Call `advance` first |
+| Cards lose their history in Redis | No update for 8 days, also while Redis is stopped | Replay from the start |
 | Fixture test fails | The CSV and its generator differ | Regenerate the fixture |
 | Hygiene check: outside the layout | The file has no place in the AGENTS.md tree | Move it |
 
