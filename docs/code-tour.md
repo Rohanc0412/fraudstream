@@ -27,6 +27,7 @@ Purpose: map each concept to the file and function that implements it.
 | Baseline training | `training/train_baseline.py` | `fit_baseline` | LightGBM, fixed settings and seed |
 | Run logging | `training/train_baseline.py` | `log_baseline_run` | Parameters, `val_pr_auc`, model |
 | Offline MLflow store | `clients/mlflow.py` | `select_offline_experiment` | SQLite file, no server |
+| Evidently smoke test | `tests/unit/monitoring/test_init.py` | `test_data_drift_preset_*` | Drift report on the fixture |
 | Dataset download | `Makefile` | `data` | Kaggle CLI; folder renamed when complete |
 | Test data | `tests/fixtures/generate_sparkov_fixture.py` | `write_fixture` | Seeded, same bytes |
 | Local service stack | `docker-compose.yml` | `services` | Health-gated start, named volumes |

@@ -74,4 +74,4 @@ on `val`.
 Random scores would give a PR-AUC close to the fraud rate. Two runs on the Sparkov data, one with the
 MLflow server and one offline, gave the same value to all digits. They took 7 s and 11 s, including
 loading, validation and logging. The offline run on Windows with scikit-learn 1.8.0 gave the same value
-in 13 s.
+in 13 s. With pandas 3.0.6 instead of 3.1.2 the value is also the same (0.9073395157933399).
