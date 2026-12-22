@@ -1,0 +1,21 @@
+# Code tour
+
+Purpose: map each concept to the file and function that implements it.
+
+## Concepts
+
+| Concept | File | Function | How |
+| --- | --- | --- | --- |
+| Commit after write | `clients/kafka.py` | `create_kafka_consumer` | Turns off auto-commit |
+| Retry-safe publishing | `clients/kafka.py` | `create_kafka_producer` | Idempotent producer |
+| Redis access | `clients/redis.py` | `create_redis_client` | Builds from a URL, returns text |
+| Postgres access | `clients/postgres.py` | `create_postgres_connection` | Opens one connection |
+| Model registry access | `clients/mlflow.py` | `create_mlflow_client` | One URI for tracking and registry |
+| Fail-fast configuration | `settings.py` | `Settings` | Required variables, secrets masked |
+| Structured logs | `logging_config.py` | `get_logger` | One JSON object per line |
+| Error hierarchy | `exceptions.py` | `FraudStreamError` | One base class to catch |
+| Commit message rules | `scripts/verify/check_commit_message.py` | `find_problems` | Commit-msg hook |
+| Repository layout rules | `scripts/verify/check_repo_hygiene.py` | `find_problems` | Path patterns |
+| Secret scan check | `scripts/verify/check_secret_scan.py` | `main` | Fake key in a temporary repo |
+
+Paths without a folder prefix are under `src/fraudstream/`.

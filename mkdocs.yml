@@ -1,0 +1,29 @@
+site_name: FraudStream
+site_description: Real-time card-fraud scoring with drift detection, retraining and safe rollout
+strict: true
+theme:
+  name: material
+# Rules for coding agents, not project documentation.
+exclude_docs: agent-rules/
+plugins:
+  - search
+markdown_extensions:
+  - admonition
+  - toc:
+      permalink: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+nav:
+  - Overview: index.md
+  - Architecture: architecture.md
+  - Data and features: data-and-features.md
+  - Decisions: decisions.md
+  - Results: results.md
+  - Runbook: runbook.md
+  - API: api.md
+  - Code tour: code-tour.md
+  - Demo guide: demo-guide.md
+  - Interview guide: interview-guide.md

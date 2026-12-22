@@ -1,0 +1,49 @@
+# Ruff and mypy run through uv, so hooks and `make lint` use the versions in uv.lock.
+minimum_pre_commit_version: "4.0.0"
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+# These files are maintained by the developer; hooks must not rewrite them.
+exclude: ^(docs/agent-rules/.*|AGENTS\.md|CLAUDE\.md)$
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check --fix
+        entry: uv run ruff check --fix
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: mypy
+        name: mypy
+        entry: uv run mypy src
+        language: system
+        files: ^(src/.*\.py|pyproject\.toml)$
+        pass_filenames: false
+      - id: commit-message
+        name: commit message rules
+        entry: uv run python scripts/verify/check_commit_message.py
+        language: system
+        stages: [commit-msg]
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-yaml
+        # mkdocs.yml needs a Python tag for Mermaid; --unsafe checks syntax without loading tags.
+        args: [--unsafe]
+      - id: check-added-large-files
+        args: [--maxkb=5120]

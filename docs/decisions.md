@@ -1,0 +1,202 @@
+# Decisions
+
+Purpose: record each design choice, what else was considered, and what it costs.
+
+## ADR-0001: One scoring consumer per event
+
+### Context
+
+Scoring reads a card's history and then adds the new event to it. If separate processes do these
+steps, the score depends on which one runs first.
+
+### Decision
+
+One consumer handles each event in this order: validate, dedupe on `trans_num`, read card state,
+compute features from prior events only, pick the model, score, write the decision, update card
+state, advance the simulation clock, commit the offset. The decision goes to Postgres with
+`ON CONFLICT DO NOTHING` and to the `decisions` topic.
+
+### Alternatives considered
+
+- A separate feature-updater consumer: scales on its own, but can race with scoring.
+- Kafka transactions across all steps: they do not cover Postgres or Redis.
+
+### Consequences
+
+- An event never counts itself in its own features.
+- A crash can replay an event, so every write must be safe to repeat.
+- Scoring latency includes the state update.
+
+## ADR-0002: One home for feature logic
+
+### Context
+
+Training builds features in batch and scoring builds them per event. Two implementations drift
+apart, and the model then sees different inputs in production.
+
+### Decision
+
+Feature logic lives only in `src/fraudstream/features/feature_engineering.py`. The batch builder
+and the stream consumer both call it.
+
+### Alternatives considered
+
+- SQL or pandas for batch and Python for streaming: faster batch builds, but two versions to keep
+  equal.
+- A feature store product: adds a service to run for one model.
+
+### Consequences
+
+- Parity tests can compare both paths on the same events.
+- Batch builds are limited to logic that also works one event at a time.
+
+## ADR-0003: Event time only
+
+### Context
+
+The stream replays historical data faster than real time, so wall-clock time says nothing about
+when a transaction happened.
+
+### Decision
+
+`fraudstream.sim_clock.SimClock` drives windows, label delays, drift windows and rollout durations.
+Wall-clock time is used only for latency metrics.
+
+### Alternatives considered
+
+- Wall-clock time: simple, but results change with replay speed.
+- Kafka message timestamps: they record when the replayer sent the event.
+
+### Consequences
+
+- A replay gives the same windows at any speed.
+- Time stops when no events arrive, so nothing may wait on the clock alone.
+
+## ADR-0004: Hash-based canary routing
+
+### Context
+
+A canary sends a small share of traffic to the challenger. A retried event must reach the same
+model, and the share must change without a restart.
+
+### Decision
+
+The scorer picks the challenger if and only if `int(sha256(trans_num), 16) % 100 < canary_pct`.
+`canary_pct` is stored in Redis.
+
+### Alternatives considered
+
+- Random choice per event: a retry can switch models.
+- Routing by `card_id`: keeps a card on one model, but a few busy cards can skew the split.
+
+### Consequences
+
+- Routing can be recomputed later from `trans_num` and the percentage.
+- One card can be scored by both models during a canary.
+
+## ADR-0005: Transactions keyed by card
+
+### Context
+
+Card features depend on the order of that card's events. Kafka keeps order only within a partition.
+
+### Decision
+
+Messages on the `transactions` topic use `card_id` as the key.
+
+### Alternatives considered
+
+- No key: spreads load evenly, but loses order per card.
+- Keying by merchant: keeps the wrong order for card features.
+
+### Consequences
+
+- Each card's events arrive in order at one consumer.
+- Very active cards can load one partition more than others.
+- Adding partitions later moves cards, so the count should be set early.
+
+## ADR-0006: Time-based splits and no raw card numbers
+
+### Context
+
+Random splits let a model train on events that happen after the ones it is tested on. Card numbers
+are sensitive and the model does not need them.
+
+### Decision
+
+All splits are by time. Data, messages, tables and logs use `card_id`, never the raw card number.
+
+### Alternatives considered
+
+- Random or stratified splits: steadier fraud rates, but they leak the future.
+- Masked card numbers: still partly identifying, and can collide.
+
+### Consequences
+
+- Test scores reflect how the model is used: trained on the past, scoring the future.
+- The fraud rate can differ between splits.
+
+## ADR-0007: Models selected by MLflow alias
+
+### Context
+
+Promotion and rollback must change the live model without a code change. A threshold is only valid
+for the model it was tuned on.
+
+### Decision
+
+The scorer loads models through the MLflow aliases `champion` and `challenger`. Thresholds are tags
+on the model version and are never hard-coded.
+
+### Alternatives considered
+
+- Fixed version numbers in config: every promotion needs a deployment.
+- Thresholds in `config/`: can fall out of step with the model.
+
+### Consequences
+
+- Rollback moves an alias, and the matching threshold moves with it.
+- A model version without a threshold tag cannot be served.
+
+## ADR-0008: Required connection settings without defaults
+
+### Context
+
+A default such as `localhost` hides a missing variable until the first connection fails, or
+connects a process to the wrong service.
+
+### Decision
+
+`Settings` requires every connection value. Factories in `fraudstream.clients` take a `Settings`
+object. A test fails if other code constructs these clients.
+
+### Alternatives considered
+
+- Local defaults: less setup, but mistakes surface late.
+- Factories that read the environment themselves: shorter calls, but harder to test.
+
+### Consequences
+
+- A missing variable stops the process at startup and names the variable.
+- Local runs need a `.env` file.
+
+## ADR-0009: Locked tool versions for hooks and Make
+
+### Context
+
+If hooks and `make lint` use different versions of a tool, one can pass while the other fails.
+
+### Decision
+
+Ruff and mypy hooks run through uv, so they use the versions in `uv.lock`. The Makefile pins jscpd
+and markdownlint-cli2, which are Node tools run with npx.
+
+### Alternatives considered
+
+- The published Ruff and mypy hooks: need no uv, but keep a second version number.
+- A root `package.json` for the Node tools: not part of the repository layout.
+
+### Consequences
+
+- Upgrading Ruff or mypy means changing one lock file.
+- npx downloads the Node tools on first use. Their own dependencies are not locked.

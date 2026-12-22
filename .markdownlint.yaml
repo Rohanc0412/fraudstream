@@ -1,0 +1,8 @@
+# Same line length as the Python code; tables and code blocks cannot be wrapped.
+MD013:
+  line_length: 100
+  tables: false
+  code_blocks: false
+# ADRs repeat the same sub-headings under each decision.
+MD024:
+  siblings_only: true
