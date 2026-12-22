@@ -10,3 +10,7 @@ class FraudStreamError(Exception):
 
 class DataValidationError(FraudStreamError):
     """Raised when an event or table fails validation at a pipeline boundary."""
+
+
+class ClockNotStartedError(FraudStreamError):
+    """Raised when event time is read before the first event has set it."""

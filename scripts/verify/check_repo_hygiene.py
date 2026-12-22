@@ -116,13 +116,15 @@ def find_mirrored_module(test_path: str) -> str | None:
 
     Returns:
         The expected module path, or None if the file is not a unit test. Tests under
-        tests/unit/scripts/ mirror scripts/; all others mirror src/fraudstream/.
+        tests/unit/scripts/ mirror scripts/, those under tests/unit/fixtures/ mirror
+        tests/fixtures/, and all others mirror src/fraudstream/.
     """
     match = re.fullmatch(r"tests/unit/(.*/)?test_([^/]+)\.py", test_path)
     if match is None:
         return None
     folder, name = match.group(1) or "", match.group(2)
-    source_root = "" if folder.startswith("scripts/") else "src/fraudstream/"
+    source_roots = {"scripts": "", "fixtures": "tests/"}
+    source_root = source_roots.get(folder.split("/")[0], "src/fraudstream/")
     module = "__init__" if name == "init" else name
     return f"{source_root}{folder}{module}.py"
 

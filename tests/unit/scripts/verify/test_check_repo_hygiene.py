@@ -17,6 +17,8 @@ def test_find_problems_allowed_files_returns_nothing() -> None:
         "tests/unit/test_init.py",
         "tests/unit/features/test_state_store.py",
         "tests/unit/scripts/verify/test_check_repo_hygiene.py",
+        "tests/fixtures/generate_sparkov_fixture.py",
+        "tests/unit/fixtures/test_generate_sparkov_fixture.py",
         "tests/parity/test_batch_stream_parity.py",
         "deploy/terraform/modules/network/main.tf",
     ]
@@ -39,6 +41,7 @@ def test_find_problems_allowed_files_returns_nothing() -> None:
         ("site/index.html", "generated file"),
         ("src/fraudstream/__pycache__/settings.cpython-312.pyc", "generated file"),
         ("tests/unit/features/test_missing.py", "src/fraudstream/features/missing.py"),
+        ("tests/unit/fixtures/test_missing.py", "tests/fixtures/missing.py"),
     ],
 )
 def test_find_problems_bad_path_is_reported(path: str, expected: str) -> None:
