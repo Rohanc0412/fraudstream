@@ -35,6 +35,10 @@ Purpose: map each concept to the file and function that implements it.
 | Distance to merchant | `features/feature_engineering.py` | `compute_haversine_km` | Haversine formula |
 | Baseline training | `training/train_baseline.py` | `fit_baseline` | LightGBM, fixed settings and seed |
 | Run logging | `training/train_baseline.py` | `log_baseline_run` | Parameters, `val_pr_auc`, model |
+| Ranking metrics | `training/evaluation.py` | `pr_auc`, `recall_at_fpr` | From scikit-learn's curves |
+| Metrics per slice | `training/evaluation.py` | `evaluate` | Per category and 6-hour bucket, to `slices.json` |
+| Cost of a threshold | `training/thresholds.py` | `total_cost` | Missed fraud amounts plus false declines |
+| Threshold choice | `training/thresholds.py` | `choose_thresholds` | Lowest cost from 0.01 to 0.99 |
 | Offline MLflow store | `clients/mlflow.py` | `select_offline_experiment` | SQLite file, no server |
 | Evidently smoke test | `tests/unit/monitoring/test_init.py` | `test_data_drift_preset_*` | Drift report on the fixture |
 | Dataset download | `Makefile` | `data` | Kaggle CLI; folder renamed when complete |

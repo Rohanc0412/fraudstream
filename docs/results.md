@@ -90,3 +90,33 @@ profile. Single runs of `make features`.
 
 For 100 random rows, the features equal a recomputation from only the card's earlier rows, to the last
 digit. The table has no missing values.
+
+## Evaluation and thresholds
+
+Measured on 2026-12-22 on the same machine, on Windows, with the baseline model fitted on `train` and
+scored on `val` (`sparkov` profile). Single run.
+
+| Slice | Rows | Fraud rows | PR-AUC | Recall at 1% FPR |
+| --- | --- | --- | --- | --- |
+| All of `val` | 172,843 | 1,123 | 0.907 | 0.960 |
+| 00-06 UTC | 33,959 | 402 | 0.985 | 0.995 |
+| 06-12 UTC | 33,597 | 44 | 0.864 | 0.977 |
+| 12-18 UTC | 52,377 | 64 | 0.606 | 0.844 |
+| 18-24 UTC | 52,910 | 613 | 0.870 | 0.894 |
+| `grocery_pos`, best category | 16,614 | 267 | 0.999 | 1.000 |
+| `kids_pets`, worst category by PR-AUC | 15,077 | 34 | 0.112 | 0.647 |
+
+Four of the 14 categories have a PR-AUC below 0.4: `kids_pets`, `health_fitness`, `personal_care` and
+`food_dining`. Each has 34 fraud rows or fewer, so these values are rough.
+
+| Threshold result, with 15 dollars per false decline | Value |
+| --- | --- |
+| Decline threshold | 0.03 |
+| Review threshold | 0.015 |
+| Fraud caught | $585,837 of $600,636 (1,058 of 1,123 transactions) |
+| Legitimate amount declined | $356,512 of $11,594,489 (1,098 transactions) |
+| Total cost | $31,268, against $600,636 without a model |
+
+The threshold was chosen on the same data, so the dollar values are optimistic. It is low because an
+average fraud of $535 costs as much as 36 false declines. Evaluation takes 0.3 s and choosing the
+thresholds 0.01 s.

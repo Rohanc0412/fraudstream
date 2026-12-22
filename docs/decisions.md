@@ -603,3 +603,61 @@ it is complete.
 - Tables of earlier inputs stay on disk until someone deletes them.
 - `InMemoryStore` never expires a state, so a card that pauses for more than 8 days can get other
   values here than from Redis (ADR-0023).
+
+## ADR-0025: Metrics per category and part of the day
+
+### Context
+
+One overall score can hide a weak spot. Later stages need to compare models per slice.
+
+### Decision
+
+`evaluate` reports PR-AUC and the recall at a false positive rate of at most 1%, overall, per category
+and per 6-hour part of the day in UTC. It writes the same content to `slices.json`. Each slice gets
+its own score threshold for the recall. If a slice has only fraud or only legitimate transactions, its
+metrics are `null`, but its row counts are still reported.
+
+### Alternatives considered
+
+- Consecutive 6-hour periods: show changes over time, but `val` alone has over 360 of them, with about
+  three fraud rows each.
+- One threshold for all slices: closer to serving, but a slice with higher scores would then exceed
+  1% false positives.
+- Leaving out slices without fraud: shorter, but a missing category would look like an error.
+- 0 instead of `null`: easier to compare, but reads as a model that catches nothing.
+
+### Consequences
+
+- Readers of `slices.json` must handle `null`.
+- Slices with few fraud rows give unstable values, so read them together with `fraud_rows`.
+- The PR-AUC of random scores equals the fraud rate, which differs per slice. Compare a slice with the
+  same slice of another model, not with other slices.
+
+## ADR-0026: Decline threshold with the lowest dollar cost
+
+### Context
+
+Missed fraud and false declines cost different amounts, so a fixed threshold such as 0.5 has no
+business meaning.
+
+### Decision
+
+A missed fraud costs its amount, and a declined legitimate transaction costs `fp_cost`, 15 dollars.
+`choose_thresholds` tries 0.01 to 0.99 in steps of 0.01 and keeps the cheapest value as the decline
+threshold. If several cost the same, it keeps the lowest. The review threshold is `review_fraction`,
+0.5, of the decline threshold. Both settings are in `config/model.yaml`. A score equal to a threshold
+counts as above it.
+
+### Alternatives considered
+
+- The threshold with the best F1 score: needs no cost, but treats a fraud of 5 dollars like one of 900.
+- A cost in proportion to the declined amount: plausible, but needs data on lost customers.
+- Every distinct score as a candidate: finds the exact minimum, but fits the noise of `val` more closely.
+
+### Consequences
+
+- The 15 dollars are an assumption, and the threshold depends on it.
+- Fraud that goes to review counts as missed, and reviews cost nothing in this model.
+- The scorer must also decline at a score equal to the threshold.
+- The dollars are measured on the data the threshold was chosen on, so they are optimistic. Use
+  `holdout` for a fair estimate.

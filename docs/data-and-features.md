@@ -88,6 +88,9 @@ fraud rates are in [Results](results.md#time-split).
 
 ## Labels
 
+`is_fraud` is 1 for fraud and 0 otherwise. Metrics are reported for all rows, per `category`, and per
+part of the day in UTC: `00-06`, `06-12`, `12-18` and `18-24`, each without its end hour.
+
 ## Features
 
 `fraudstream.features.feature_engineering.compute_raw_features` computes the features that need no

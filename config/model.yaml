@@ -8,3 +8,7 @@ baseline:
   learning_rate: 0.05 # Weight of each tree
   num_leaves: 31 # Upper limit of leaves per tree
   min_data_in_leaf: 100 # Fewest training rows in a leaf; higher values overfit less
+# Business settings for choosing the decline and review thresholds of a model version.
+thresholds:
+  fp_cost: 15 # Dollars lost per declined legitimate transaction; missed fraud costs its amount
+  review_fraction: 0.5 # Review threshold as a fraction of the decline threshold
