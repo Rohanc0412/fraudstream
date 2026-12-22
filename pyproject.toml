@@ -12,7 +12,8 @@ dependencies = [
     "lightgbm>=4.7.0",
     "mlflow>=3.19.0",
     "optuna>=5.1.0",
-    "pandas>=3.1.2",
+    # Pinned: evidently 0.7.23 cannot be imported with pandas 3.1 (ADR-0021).
+    "pandas==3.0.6",
     "pandera>=0.37.1",
     "prefect>=3.9.8",
     "prometheus-client>=0.27.0",
@@ -37,7 +38,8 @@ dev = [
     "kaggle>=2.2.6",
     "mkdocs-material>=9.8.3",
     "mypy>=2.5.0",
-    "pandas-stubs>=3.1.2.261202",
+    # Latest stubs for pandas 3.0, so mypy checks against the API that is installed.
+    "pandas-stubs==3.0.5.260914",
     "pip-audit>=2.10.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",

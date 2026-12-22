@@ -472,3 +472,36 @@ Windows and in Linux CI.
 - Windows and Linux use the same version.
 - Fixes in newer versions do not arrive until someone changes the pin and tests it on Windows.
 - Smart App Control can still block a file of another package.
+
+## ADR-0021: pandas pinned to 3.0.6
+
+### Context
+
+pandas 3.1 removed a private function that Evidently imports, so `import evidently` failed with
+pandas 3.1.2. On 2026-12-22 the newest Evidently, 0.7.23, still had the problem. Its metadata sets no
+upper limit on pandas, so the lock file accepted the pair. No code imported Evidently yet, so no test
+failed.
+
+### Decision
+
+`pyproject.toml` requires exactly `pandas==3.0.6`, the latest version before 3.1, and the latest
+`pandas-stubs` for pandas 3.0. A smoke test runs an Evidently drift report on the test fixture.
+
+### Alternatives considered
+
+- A newer Evidently: preferred, but none supports pandas 3.1. The fix is an open pull request,
+  [evidently#1978](https://github.com/evidentlyai/evidently/pull/1978).
+- pandas 2.3.3: passes every check too, but gives up pandas 3 for no gain.
+- Replacing the missing function at import time: keeps pandas 3.1, but patches private code of
+  pandas.
+- Computing drift with SciPy: needs no Evidently, but adds drift code and reports to maintain.
+
+### Consequences
+
+- `val_pr_auc` of the baseline is the same as with pandas 3.1.2.
+- Ingestion sets the unit of `ts` to the microseconds that `TxnSchema` requires, because the default
+  unit differs between pandas versions.
+- Evidently does not declare support for pandas 3, so other parts of it may still fail.
+- Fixes in pandas 3.1 do not arrive until an Evidently release supports it and someone changes the
+  pin.
+- An upgrade that breaks the pair again fails the unit tests.

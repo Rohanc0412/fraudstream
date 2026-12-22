@@ -93,7 +93,8 @@ def pseudonymize_transactions(transactions: pd.DataFrame, salt: str) -> pd.DataF
 
     card_ids = {number: compute_card_id(number, salt) for number in card_numbers.unique()}
     result = transactions.drop(columns=[SOURCE_TIME_COLUMN, *PERSONAL_COLUMNS])
-    result.insert(0, "ts", event_times)
+    # The default unit depends on the pandas version; TxnSchema requires microseconds.
+    result.insert(0, "ts", event_times.dt.as_unit("us"))
     result.insert(1, "card_id", card_numbers.map(card_ids))
     return result.sort_values(["ts", "trans_num"], ignore_index=True)
 
