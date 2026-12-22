@@ -571,3 +571,35 @@ state (ADR-0001), so it calls the separate steps instead.
 - Keys also expire while Redis is stopped. After a pause of more than 8 days, replay from the start.
 - Two writers for one card would overwrite each other. Keying `transactions` by `card_id` prevents
   this (ADR-0005).
+
+## ADR-0024: Feature table built row by row and cached by input hash
+
+### Context
+
+Training needs the card-history features of every transaction, equal to what the scoring consumer
+will compute. Building them for the full data takes most of a minute, and tuning reads them many
+times.
+
+### Decision
+
+The batch builder passes each row, in order of `ts` and then `trans_num`, through `process` with an
+`InMemoryStore`. It writes one Parquet file, named after the SHA-256 of the input file, the split
+profile name and its boundaries. An existing file is reused. A new file gets its final name only when
+it is complete.
+
+### Alternatives considered
+
+- Pandas rolling windows: faster, but a second implementation of the features (ADR-0002).
+- One process per group of cards: faster, but more code for a job that runs once per dataset.
+- Modification time as the key: no hashing, but a new copy of the same data causes a rebuild.
+- The feature code in the key: prevents stale tables, but any edit there, even to a comment, causes
+  a rebuild.
+
+### Consequences
+
+- A test recomputes 100 random rows from prior rows only and requires exact equality.
+- After a change to the feature code, old tables must be deleted by hand.
+- The features do not depend on the profile, so two profiles store the same table twice.
+- Tables of earlier inputs stay on disk until someone deletes them.
+- `InMemoryStore` never expires a state, so a card that pauses for more than 8 days can get other
+  values here than from Redis (ADR-0023).

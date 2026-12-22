@@ -14,6 +14,7 @@ import yaml
 from fraudstream.exceptions import ConfigurationError, DataValidationError
 
 SPLIT_CONFIG_PATH = Path("config/split.yaml")
+DEFAULT_PROFILE = "sparkov"
 SPLIT_NAMES = ("train", "val", "holdout", "replay")
 
 

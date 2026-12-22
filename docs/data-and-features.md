@@ -105,7 +105,8 @@ card history. The baseline uses only these.
 ### Card history
 
 `compute_features(txn, state)` computes the features of one transaction from the card's earlier ones.
-No model uses them yet. `FEATURE_NAMES` lists the output in this order:
+The [feature table](#feature-table) holds them, but no model uses them yet. `FEATURE_NAMES`
+lists the output in this order:
 
 | Feature | Meaning | Without history |
 | --- | --- | --- |
@@ -132,3 +133,23 @@ event-time order for each card.
 `process(txn, store)` runs the whole sequence: load the state, compute the features, store the new
 state. In Redis, a card with no transaction for 8 days of real time loses its state, so its next
 transaction gets the values in the "Without history" column.
+
+### Feature table
+
+`make features` runs `fraudstream.features.batch_feature_builder`. It validates
+`data/processed/transactions.parquet`, passes every row through `process` in order of `ts` and then
+`trans_num`, and writes one Parquet file to `data/processed/features`. No row is dropped.
+
+| Columns | Content |
+| --- | --- |
+| `trans_num`, `ts`, `card_id` | Identify the transaction |
+| The 15 `FEATURE_NAMES` | Output of `compute_features` |
+| `is_fraud` | Label, unchanged; the feature code never receives it |
+
+The file name is the cache key: the SHA-256 of the input file, the split profile name and its
+boundaries. If that file exists, the build stops and reuses it. The key does not cover the feature
+code, so delete `data/processed/features` after changing it. The table covers all splits, whatever
+the profile.
+
+Card history carries over from one split to the next, as it does in the live stream. The first
+transactions of `val` therefore use events from `train`, which are in their past.

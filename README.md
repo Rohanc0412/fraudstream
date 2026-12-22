@@ -5,8 +5,8 @@ drift, retrains when the data changes, and releases a new model only after a pro
 shadow run and a canary, with automatic rollback.
 
 **Status:** the local service stack, client factories, event-time clock, data ingestion, time-based
-splits, baseline training, test data and quality checks exist. Streaming and serving are not built
-yet.
+splits, the feature table, baseline training, test data and quality checks exist. Streaming and
+serving are not built yet.
 
 ## Quickstart
 
@@ -22,6 +22,7 @@ make up                    # start the local services and wait until they are he
 make verify-stack          # run every check that needs the services
 make data                  # download the Kaggle datasets
 uv run python -m fraudstream.data.ingest  # build the Parquet file
+make features              # build the feature table from card history
 make train-baseline        # train the baseline model and log it to MLflow
 make down                  # stop the services and keep their data
 make help                  # list all commands

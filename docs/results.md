@@ -75,3 +75,18 @@ Random scores would give a PR-AUC close to the fraud rate. Two runs on the Spark
 MLflow server and one offline, gave the same value to all digits. They took 7 s and 11 s, including
 loading, validation and logging. The offline run on Windows with scikit-learn 1.8.0 gave the same value
 in 13 s. With pandas 3.0.6 instead of 3.1.2 the value is also the same (0.9073395157933399).
+
+## Feature table
+
+Measured on 2026-12-22 on the same machine, on Windows, with `transactions.parquet` and the `sparkov`
+profile. Single runs of `make features`.
+
+| Measurement | Value |
+| --- | --- |
+| Rows read and rows written | 1,852,394 |
+| First build, including validation and writing | 42 s |
+| Second run, table reused | 1.1 s |
+| Size of the feature table | 147.9 MB |
+
+For 100 random rows, the features equal a recomputation from only the card's earlier rows, to the last
+digit. The table has no missing values.
