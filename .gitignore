@@ -7,6 +7,9 @@
 /mlruns/
 /mlartifacts/
 
+# Validation reports
+/logs/
+
 # Python
 .venv/
 __pycache__/

@@ -18,6 +18,8 @@ Purpose: map each concept to the file and function that implements it.
 | Wall-clock ban | `tests/unit/test_sim_clock.py` | `find_wall_clock_reads` | Reads the syntax tree |
 | Ingestion | `data/ingest.py` | `ingest` | CSV files to one sorted Parquet file |
 | Card pseudonyms | `data/ingest.py` | `compute_card_id` | HMAC-SHA256 with a secret salt |
+| Table contract | `data/schemas.py` | `TxnSchema` | Pandera model; categories from `config/` |
+| Table validation | `data/schemas.py` | `validate` | Runs all checks, then writes one report |
 | Dataset download | `Makefile` | `data` | Kaggle CLI; folder renamed when complete |
 | Test data | `tests/fixtures/generate_sparkov_fixture.py` | `write_fixture` | Seeded, same bytes |
 | Local service stack | `docker-compose.yml` | `services` | Health-gated start, named volumes |

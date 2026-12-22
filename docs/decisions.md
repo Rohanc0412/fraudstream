@@ -345,3 +345,32 @@ skipped.
 
 - To download a dataset again, delete its folder first.
 - An empty `data/raw` or `data/baf` also counts as present.
+
+## ADR-0016: Table validation with one report per failure
+
+### Context
+
+A bad table should stop the pipeline early, with enough detail to find every bad row. Error messages
+can end up in logs, so they should not carry data values.
+
+### Decision
+
+`TxnSchema` is a Pandera model, and `validate` runs all its checks before it raises. The error names
+the failed checks and their counts; rows and values go to one CSV file. The file is named after the
+latest event time in the table, because pipeline code may not read the wall clock (ADR-0003).
+
+Categories are in `config/categories.yaml` and are read when the module is imported. The numeric
+limits are constants next to the schema: they define valid data and are not tuned.
+
+### Alternatives considered
+
+- Stop at the first failed check: faster on bad data, but each run reveals only one problem.
+- Wall-clock file names: show when the check ran, but need an exception to the event-time rule.
+- Convert columns to the expected type: accepts more tables, but hides mistakes in earlier stages.
+
+### Consequences
+
+- The report name does not tell when validation ran; the file's modification time does.
+- A new category fails validation until it is added to the config file.
+- Reports pile up in `logs/validation` until someone deletes them.
+- Importing the module fails outside the repository root, where `config/` is not found.

@@ -67,6 +67,10 @@ convention = "google"
 # pytest uses assert, and test names already say what each test does.
 "tests/**" = ["S101", "D103"]
 
+[tool.vulture]
+# Python requires cls on every classmethod, used or not.
+ignore_names = ["cls"]
+
 [tool.mypy]
 strict = true
 python_version = "3.12"
