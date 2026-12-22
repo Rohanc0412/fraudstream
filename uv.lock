@@ -921,6 +921,10 @@ dev = [
     { name = "types-redis" },
     { name = "vulture" },
 ]
+mlflow-server = [
+    { name = "mlflow" },
+    { name = "psycopg", extra = ["binary"] },
+]
 
 [package.metadata]
 requires-dist = [
@@ -958,6 +962,10 @@ dev = [
     { name = "types-pyyaml", specifier = ">=6.0.12.20261220" },
     { name = "types-redis", specifier = ">=4.6.0.20241004" },
     { name = "vulture", specifier = ">=2.16" },
+]
+mlflow-server = [
+    { name = "mlflow", specifier = ">=3.19.0" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
 ]
 
 [[package]]

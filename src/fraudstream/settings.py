@@ -16,6 +16,9 @@ class Settings(BaseSettings):
         redis_url: Redis URL; secret because it may contain a password.
         postgres_dsn: Postgres connection string; secret because it contains a password.
         mlflow_tracking_uri: URI of the MLflow tracking server and model registry.
+        prefect_api_url: URL of the Prefect API, including the /api path.
+        prometheus_url: Base URL of the Prometheus server.
+        grafana_url: Base URL of the Grafana server.
     """
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -24,3 +27,6 @@ class Settings(BaseSettings):
     redis_url: SecretStr
     postgres_dsn: SecretStr
     mlflow_tracking_uri: str
+    prefect_api_url: str
+    prometheus_url: str
+    grafana_url: str

@@ -14,4 +14,7 @@ def settings() -> Settings:
         redis_url="redis://localhost:6379/3",
         postgres_dsn="postgresql://tester@localhost:5432/fraudstream",
         mlflow_tracking_uri="http://localhost:5000",
+        prefect_api_url="http://localhost:4200/api",
+        prometheus_url="http://localhost:9090",
+        grafana_url="http://localhost:3000",
     )

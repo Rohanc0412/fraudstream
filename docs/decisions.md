@@ -200,3 +200,52 @@ and markdownlint-cli2, which are Node tools run with npx.
 
 - Upgrading Ruff or mypy means changing one lock file.
 - npx downloads the Node tools on first use. Their own dependencies are not locked.
+
+## ADR-0010: One Compose stack for local services
+
+### Context
+
+The project needs a Kafka broker, Redis, Postgres, MLflow, Prefect, Prometheus and Grafana on a
+developer laptop. Redis, Redpanda, MLflow and Prefect run without a login.
+
+### Decision
+
+One `docker-compose.yml` runs all of them with pinned tags, health checks and named volumes. Ports
+are published on 127.0.0.1 only. Redpanda runs as a single node in `dev-container` mode. MLflow and
+the application share one Postgres server but use separate databases, `mlflow` and `fraud`. Prefect
+keeps its own SQLite file. The database init script is inline in the Compose file.
+
+### Alternatives considered
+
+- Apache Kafka: the reference broker, but it needs a JVM and starts more slowly.
+- One Postgres server per application: better isolation, but more memory.
+- Ports open on all interfaces: reachable from other devices, but so are services without a login.
+
+### Consequences
+
+- `make up` returns only when every service is healthy, so checks can run right after it.
+- `dev-container` mode can lose Kafka data if the machine stops suddenly.
+- `make down` keeps data. The init script runs again only after the volumes are deleted.
+
+## ADR-0011: MLflow image built from the project lock file
+
+### Context
+
+An MLflow client and server with different versions can disagree on the API. A plain `pip install`
+in the image also leaves MLflow's own dependencies unpinned.
+
+### Decision
+
+The `mlflow-server` dependency group lists MLflow and the Postgres driver. The image installs only
+that group from `uv.lock`. The server proxies artifacts, so clients need only its URL.
+
+### Alternatives considered
+
+- The official MLflow image: nothing to build, but its version is a second number to keep in step.
+- Installing the whole project: no extra group, but it adds packages the server never uses.
+- Clients writing to a shared folder: no proxy load, but host and container paths differ.
+
+### Consequences
+
+- Upgrading MLflow in `uv.lock` upgrades the client; rebuild the image to upgrade the server.
+- Any change to `uv.lock` or `pyproject.toml` reinstalls the packages on the next build.

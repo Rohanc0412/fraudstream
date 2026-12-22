@@ -1,5 +1,7 @@
 """Tests for environment-based settings."""
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -10,7 +12,12 @@ ENVIRONMENT = {
     "REDIS_URL": "redis://cache:6379/0",
     "POSTGRES_DSN": "postgresql://scorer:not-a-real-password@db/fraudstream",
     "MLFLOW_TRACKING_URI": "http://mlflow:5000",
+    "PREFECT_API_URL": "http://prefect:4200/api",
+    "PROMETHEUS_URL": "http://prometheus:9090",
+    "GRAFANA_URL": "http://grafana:3000",
 }
+
+ENV_EXAMPLE = Path(__file__).parents[2] / ".env.example"
 
 
 @pytest.fixture
@@ -42,3 +49,16 @@ def test_settings_missing_variable_raises(environment: pytest.MonkeyPatch) -> No
 
     with pytest.raises(ValidationError, match="postgres_dsn"):
         Settings(_env_file=None)
+
+
+@pytest.mark.unit
+def test_settings_env_example_sets_every_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ENVIRONMENT:
+        monkeypatch.delenv(name, raising=False)
+
+    settings = Settings(_env_file=ENV_EXAMPLE)
+
+    assert (
+        settings.postgres_dsn.get_secret_value()
+        == "postgresql://fraudstream:change-me@127.0.0.1:5432/fraud"
+    )
