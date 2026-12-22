@@ -6,8 +6,9 @@ Purpose: explain the components, how data moves between them, and what is built 
 
 This is the target design. Ingestion, table validation, the time split, baseline training, the local
 services, client factories, settings, logging and the event-time clock exist today. The features
-from card history exist as functions, but nothing stores card state yet. Baseline training
-validates and splits the ingested table, then logs a run to MLflow. It registers no model yet.
+from card history and the stores for card state exist, but no pipeline stage uses them yet. Baseline
+training validates and splits the ingested table, then logs a run to MLflow. It registers no model
+yet.
 
 ```mermaid
 flowchart LR
@@ -33,6 +34,7 @@ flowchart LR
 | Table validation | `src/fraudstream/data/schemas.py` | Built |
 | Time split | `src/fraudstream/data/time_split.py` | Built |
 | Feature logic | `src/fraudstream/features/feature_engineering.py` | Built; only the raw features are in use |
+| Card state stores | `src/fraudstream/features/state_store.py` | Built; not in use yet |
 | Baseline training | `src/fraudstream/training/train_baseline.py` | Built |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Local services | `docker-compose.yml` | Built |
@@ -55,6 +57,12 @@ the published ports, which are open on 127.0.0.1 only.
 | Prefect | Pipeline scheduling and run history | `prefect:4200` | `prefect-data` |
 | Prometheus | Scrapes itself and Redpanda | `prometheus:9090` | `prometheus-data` |
 | Grafana | Dashboards, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
+
+## Redis keys
+
+| Key | Value | Expiry |
+| --- | --- | --- |
+| `card:{card_id}` | `CardState` of the card as JSON | 8 days after its last update |
 
 ## Topics, tables and aliases
 

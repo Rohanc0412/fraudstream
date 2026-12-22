@@ -536,3 +536,38 @@ Times are Unix seconds in the state. A transaction carries a timezone-aware date
 - Transactions of one card must arrive in event-time order. The function does not check this.
 - A longer window needs more history than the state holds, so card states must be rebuilt.
 - Earlier transactions with the same time count as prior, in the order they arrive.
+
+## ADR-0023: Card state as JSON in Redis with an 8-day expiry
+
+### Context
+
+The scoring consumer needs the state of a card before each transaction and must find it again after
+a restart. Batch jobs need the same features without a server.
+
+### Decision
+
+A `StateStore` protocol has two implementations: `InMemoryStore`, a dictionary, and `RedisStore`, one
+JSON value per card at `card:{card_id}`. Every write sets the expiry to 8 days, one more than the
+longest window. One test compares their features over 1,000 events, with fakeredis in `make verify`
+and with the real Redis in `make verify-stack`.
+
+`process` stores the state before it returns. The scoring consumer must write its decision before the
+state (ADR-0001), so it calls the separate steps instead.
+
+### Alternatives considered
+
+- A Redis sorted set of events per card: adds an event without rewriting the rest, but reading and
+  updating a state takes several commands, and the format differs from `CardState`.
+- Pickle or MessagePack: smaller, but not readable in `redis-cli`, and pickle can run code when loaded.
+- No expiry: keeps lifetime averages, but also the states of cards that never return.
+
+### Consequences
+
+- Each transaction rewrites the card's events of the last 7 days.
+- Redis counts the 8 days in wall-clock time, an exception to ADR-0003. A replay faster than real time
+  expires states later than event time would, which changes no window.
+- An expired card also loses `secs_since_last` and its lifetime average, while `InMemoryStore` keeps
+  them. Features then differ from a batch build.
+- Keys also expire while Redis is stopped. After a pause of more than 8 days, replay from the start.
+- Two writers for one card would overwrite each other. Keying `transactions` by `card_id` prevents
+  this (ADR-0005).

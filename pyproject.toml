@@ -35,6 +35,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "fakeredis>=2.42.0",
     "kaggle>=2.2.6",
     "mkdocs-material>=9.8.3",
     "mypy>=2.5.0",
@@ -84,7 +85,13 @@ plugins = ["pydantic.mypy"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config"]
+# Integration tests need `make up`; run them with -m integration, which replaces this filter.
+addopts = [
+    "--import-mode=importlib",
+    "--strict-markers",
+    "--strict-config",
+    "-m=not integration",
+]
 markers = [
     "unit: no network or Docker",
     "integration: needs running services (make up)",

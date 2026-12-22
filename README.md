@@ -19,7 +19,7 @@ uv run pre-commit install  # turn on the commit hooks
 make verify                # run every check that needs no running services
 cp .env.example .env       # then change the two passwords and CARD_ID_SALT
 make up                    # start the local services and wait until they are healthy
-make verify-stack          # check that every service answers
+make verify-stack          # run every check that needs the services
 make data                  # download the Kaggle datasets
 uv run python -m fraudstream.data.ingest  # build the Parquet file
 make train-baseline        # train the baseline model and log it to MLflow
