@@ -101,3 +101,29 @@ card history. The baseline uses only these.
 | `age` | `ts`, `dob` | Age of the card holder in years when the transaction happens |
 | `city_pop` | `city_pop` | Population of the card holder's city |
 | `merchant_distance_km` | `lat`, `long`, `merch_lat`, `merch_long` | Haversine distance from the card holder to the merchant |
+
+### Card history
+
+`compute_features(txn, state)` computes the features of one transaction from the card's earlier ones.
+No model uses them yet. `FEATURE_NAMES` lists the output in this order:
+
+| Feature | Meaning | Without history |
+| --- | --- | --- |
+| `cnt_1h`, `cnt_24h`, `cnt_7d` | Number of earlier transactions in the window | 0 |
+| `sum_amt_1h`, `sum_amt_24h`, `sum_amt_7d` | Their total amount | 0 |
+| `max_amt_1h`, `max_amt_24h`, `max_amt_7d` | Their highest amount | 0 |
+| `secs_since_last` | Seconds since the card's previous transaction | -1 |
+| `amt_to_card_avg` | Amount divided by the average of all earlier transactions of the card | 1 |
+| `dist_km` | Same distance as `merchant_distance_km` | |
+| `hour` | Hour of the day in UTC, 0 to 23 | |
+| `category` | Merchant category, as text | |
+| `amt` | Amount in dollars | |
+
+`FEATURE_NAMES` groups the first three rows by window: `cnt_1h`, `sum_amt_1h`, `max_amt_1h`, then the
+same for `24h` and `7d`. A window includes its exact start, so a transaction 3,600 seconds ago counts
+in `1h` and one 3,601 seconds ago does not. The transaction being scored never counts.
+
+`CardState` holds the history of one card: the time and amount of each transaction in the last 7
+days, the time of the latest one, and the number and total amount of all transactions ever.
+`update_state` returns a new state with the transaction added. Call it after `compute_features`, in
+event-time order for each card.

@@ -505,3 +505,34 @@ failed.
 - Fixes in pandas 3.1 do not arrive until an Evidently release supports it and someone changes the
   pin.
 - An upgrade that breaks the pair again fails the unit tests.
+
+## ADR-0022: Card history as a pure function over a small state
+
+### Context
+
+The batch builder and the scoring consumer must compute equal features (ADR-0002). The consumer keeps
+one state per card in Redis and may process a message again after a crash.
+
+### Decision
+
+`compute_features` reads the transaction and a `CardState` and changes neither. `update_state` returns
+a new state. The state keeps every transaction of the last 7 days, and each window is computed from
+that list. The average amount covers the card's whole history, from a count and a sum.
+
+Times are Unix seconds in the state. A transaction carries a timezone-aware datetime, as in
+`TxnSchema`; one without a timezone raises `DataValidationError`.
+
+### Alternatives considered
+
+- Running totals per window: faster to read, but every total needs its own eviction, and rounding
+  errors add up.
+- Changing the state in place: avoids a copy, but a failed write would leave a state that already
+  counts the transaction.
+- Pandas rolling windows for the batch: faster, but a second implementation of the same features.
+
+### Consequences
+
+- Each transaction costs time in proportion to the card's transactions of the last 7 days.
+- Transactions of one card must arrive in event-time order. The function does not check this.
+- A longer window needs more history than the state holds, so card states must be rebuilt.
+- Earlier transactions with the same time count as prior, in the order they arrive.

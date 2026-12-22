@@ -23,6 +23,9 @@ Purpose: map each concept to the file and function that implements it.
 | Time-based splits | `data/time_split.py` | `split_by_time` | Compares `ts` with split starts |
 | Split boundaries | `data/time_split.py` | `load_split_starts` | Reads and checks `config/split.yaml` |
 | Raw features | `features/feature_engineering.py` | `compute_raw_features` | Pandas, any number of rows |
+| Card-history features | `features/feature_engineering.py` | `compute_features` | Pure; reads prior events only |
+| Card state | `features/feature_engineering.py` | `update_state` | New state, 7 days of events |
+| Card state as JSON | `features/feature_engineering.py` | `CardState.to_dict` | Exact round trip |
 | Distance to merchant | `features/feature_engineering.py` | `compute_haversine_km` | Haversine formula |
 | Baseline training | `training/train_baseline.py` | `fit_baseline` | LightGBM, fixed settings and seed |
 | Run logging | `training/train_baseline.py` | `log_baseline_run` | Parameters, `val_pr_auc`, model |

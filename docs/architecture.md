@@ -5,7 +5,8 @@ Purpose: explain the components, how data moves between them, and what is built 
 ## Data flow
 
 This is the target design. Ingestion, table validation, the time split, baseline training, the local
-services, client factories, settings, logging and the event-time clock exist today. Baseline training
+services, client factories, settings, logging and the event-time clock exist today. The features
+from card history exist as functions, but nothing stores card state yet. Baseline training
 validates and splits the ingested table, then logs a run to MLflow. It registers no model yet.
 
 ```mermaid
@@ -31,7 +32,7 @@ flowchart LR
 | Ingestion | `src/fraudstream/data/ingest.py` | Built |
 | Table validation | `src/fraudstream/data/schemas.py` | Built |
 | Time split | `src/fraudstream/data/time_split.py` | Built |
-| Raw features | `src/fraudstream/features/feature_engineering.py` | Built; card history is not |
+| Feature logic | `src/fraudstream/features/feature_engineering.py` | Built; only the raw features are in use |
 | Baseline training | `src/fraudstream/training/train_baseline.py` | Built |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Local services | `docker-compose.yml` | Built |
