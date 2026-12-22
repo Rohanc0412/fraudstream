@@ -40,5 +40,7 @@ Measured on 2026-12-22 on the same machine, from both Sparkov files.
 | Period of `ts` | 2019-01-01 00:00:18 to 2020-12-31 23:59:34 |
 | Size of `transactions.parquet` | 138.8 MB |
 
+`validate` accepts the whole file and takes 0.4 s (single run, file already in memory).
+
 Every `trans_num` is unique, rows are in time order, no value is missing, and no value equals a source
 card number.

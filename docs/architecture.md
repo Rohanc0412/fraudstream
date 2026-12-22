@@ -4,8 +4,8 @@ Purpose: explain the components, how data moves between them, and what is built 
 
 ## Data flow
 
-This is the target design. Ingestion, the local services, client factories, settings, logging and
-the event-time clock exist today.
+This is the target design. Ingestion, table validation, the local services, client factories,
+settings, logging and the event-time clock exist today. No stage calls the validation yet.
 
 ```mermaid
 flowchart LR
@@ -26,6 +26,7 @@ flowchart LR
 | Component | Code | Status |
 | --- | --- | --- |
 | Ingestion | `src/fraudstream/data/ingest.py` | Built |
+| Table validation | `src/fraudstream/data/schemas.py` | Built |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Local services | `docker-compose.yml` | Built |
 | Event-time clock | `src/fraudstream/sim_clock.py` | Built |

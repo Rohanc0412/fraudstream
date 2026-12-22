@@ -31,6 +31,10 @@ run `winget install lycheeverse.lychee`, then open a new terminal.
 `make data` skips a folder that exists; delete the folder to download it again. If Kaggle asks for a
 login, create an API token in your Kaggle account settings and save it as `~/.kaggle/access_token`.
 
+Validation reports are in `logs/validation`, which Git ignores. Each is named after the latest event
+time in the failed table, such as `20190301T235959Z.csv`. Repeated failures add `-2`, `-3`, and so
+on. The name is `no-event-time.csv` if the table has no usable `ts`. Delete old reports by hand.
+
 ## Environment variables
 
 Copy `.env.example` to `.env` and change both passwords before the first `make up`. Set
@@ -80,6 +84,8 @@ The services listen on 127.0.0.1 only.
 | Make cannot start Bash on Windows | Git is not in its default folder | `make SHELL=<path to bash.exe>` |
 | `lychee: command not found` | lychee is not installed | See [Commands](#commands) |
 | `FileNotFoundError` for `fraudTrain.csv` | No data, or an empty `data/raw` | Delete `data/raw`, run `make data` |
+| `DataValidationError` with a report path | A table broke `TxnSchema` | Read the CSV report it names |
+| `FileNotFoundError` for `categories.yaml` | Not started in the repository root | Change folder |
 | `ClockNotStartedError` | Event time was read before the first event | Call `advance` first |
 | Fixture test fails | The CSV and its generator differ | Regenerate the fixture |
 | Hygiene check: outside the layout | The file has no place in the AGENTS.md tree | Move it |

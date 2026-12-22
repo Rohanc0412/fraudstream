@@ -30,6 +30,26 @@ digits, a time is malformed, or a `trans_num` is missing or repeated.
 Some coordinates in the real files have long decimals, such as `49.159046999999994`. A search for
 13 to 19 digits finds them, but they are not card numbers.
 
+### Validation
+
+`fraudstream.data.schemas.validate(df)` checks a table in the form that ingestion writes. Except for
+`is_fraud`, every column below is required. None may hold missing values, and other columns are
+allowed.
+
+| Column | Rule |
+| --- | --- |
+| `trans_num` | Text, unique |
+| `card_id` | Text |
+| `ts` | UTC datetime in microseconds, never earlier than the row before |
+| `amt` | 0.01 to 50,000 |
+| `category` | Listed in `config/categories.yaml` |
+| `lat`, `merch_lat` | -90 to 90 |
+| `long`, `merch_long` | -180 to 180 |
+| `is_fraud` | 0 or 1; the column is optional |
+
+All checks run before the function raises `DataValidationError`, which names each failed check and
+counts its failures. The failing rows and values go to one CSV file in `logs/validation`.
+
 ### Test fixture
 
 Unit tests read `tests/fixtures/sparkov_small.csv`, never the real files. The generator next to it
