@@ -1,5 +1,8 @@
 """Fixtures shared by every test."""
 
+from collections.abc import Iterator
+
+import mlflow
 import pandas as pd
 import pytest
 
@@ -28,3 +31,11 @@ def settings() -> Settings:
         grafana_url="http://localhost:3000",
         card_id_salt="salt-for-tests",
     )
+
+
+@pytest.fixture(scope="module")
+def restored_mlflow_store() -> Iterator[None]:
+    """Undo the choice of MLflow store, which is global to the process, after a module's tests."""
+    yield
+    mlflow.set_tracking_uri(None)
+    mlflow.set_registry_uri(None)

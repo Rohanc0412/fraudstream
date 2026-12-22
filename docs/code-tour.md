@@ -22,6 +22,11 @@ Purpose: map each concept to the file and function that implements it.
 | Table validation | `data/schemas.py` | `validate` | Runs all checks, then writes one report |
 | Time-based splits | `data/time_split.py` | `split_by_time` | Compares `ts` with split starts |
 | Split boundaries | `data/time_split.py` | `load_split_starts` | Reads and checks `config/split.yaml` |
+| Raw features | `features/feature_engineering.py` | `compute_raw_features` | Pandas, any number of rows |
+| Distance to merchant | `features/feature_engineering.py` | `compute_haversine_km` | Haversine formula |
+| Baseline training | `training/train_baseline.py` | `fit_baseline` | LightGBM, fixed settings and seed |
+| Run logging | `training/train_baseline.py` | `log_baseline_run` | Parameters, `val_pr_auc`, model |
+| Offline MLflow store | `clients/mlflow.py` | `select_offline_experiment` | SQLite file, no server |
 | Dataset download | `Makefile` | `data` | Kaggle CLI; folder renamed when complete |
 | Test data | `tests/fixtures/generate_sparkov_fixture.py` | `write_fixture` | Seeded, same bytes |
 | Local service stack | `docker-compose.yml` | `services` | Health-gated start, named volumes |

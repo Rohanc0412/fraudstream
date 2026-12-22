@@ -76,6 +76,10 @@ def test_validate_equal_times_pass(clean: pd.DataFrame, tmp_path: Path) -> None:
         pytest.param(set_value("long", -180.1), "long in_range(-180, 180): 1", id="long"),
         pytest.param(set_value("merch_lat", -90.1), "merch_lat in_range(-90, 90)", id="merch-lat"),
         pytest.param(set_value("merch_long", 180.1), "merch_long in_range(", id="merch-long"),
+        pytest.param(
+            set_value("city_pop", -1), "city_pop greater_than_or_equal_to(0): 1", id="pop"
+        ),
+        pytest.param(set_value("dob", "09/03/1988"), "dob str_matches(", id="dob"),
         pytest.param(set_value("is_fraud", 2), "is_fraud isin([0, 1]): 1", id="is-fraud"),
         pytest.param(
             lambda df: df.assign(ts=df["ts"].dt.tz_localize(None)), "ts dtype(", id="naive-times"

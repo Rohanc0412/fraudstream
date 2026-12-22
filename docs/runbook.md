@@ -17,6 +17,8 @@ Run `make help` for the full list.
 | `make data` | Download the Kaggle datasets into `data/raw` and `data/baf` |
 | `uv run python -m fraudstream.data.ingest` | Build `data/processed/transactions.parquet` |
 | `make up` | Start the local services and wait until all are healthy |
+| `make train-baseline` | Train the baseline and log it to the MLflow server |
+| `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
 | `make down` | Stop the local services and keep their data |
 | `make verify-stack` | Run every check that needs running services |
 | `docker compose logs <service>` | Read the logs of one service |
@@ -30,6 +32,9 @@ run `winget install lycheeverse.lychee`, then open a new terminal.
 
 `make data` skips a folder that exists; delete the folder to download it again. If Kaggle asks for a
 login, create an API token in your Kaggle account settings and save it as `~/.kaggle/access_token`.
+
+`make train-baseline` needs `make up` and the ingested Parquet file. To browse offline runs, run
+`uv run mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db --port 5001`.
 
 Validation reports are in `logs/validation`, which Git ignores. Each is named after the latest event
 time in the failed table, such as `20190301T235959Z.csv`. Repeated failures add `-2`, `-3`, and so
@@ -89,9 +94,17 @@ The services listen on 127.0.0.1 only.
 | `FileNotFoundError` for `split.yaml` | Not started in the repository root | Change folder |
 | `ConfigurationError` naming a profile | Profile missing or invalid | Fix `config/split.yaml` |
 | `DataValidationError`: profile leaves splits empty | Profile and data differ | Use the right profile |
+| Training waits for minutes with idle cores | MLflow is not running, so its client retries | Run `make up` |
+| Training hangs with every core busy | Several trainings compete for threads | Set `OMP_NUM_THREADS=8` |
+| `Application Control policy has blocked this file` | Smart App Control blocks a package file | See below |
 | `ClockNotStartedError` | Event time was read before the first event | Call `advance` first |
 | Fixture test fails | The CSV and its generator differ | Regenerate the fixture |
 | Hygiene check: outside the layout | The file has no place in the AGENTS.md tree | Move it |
 
 Postgres reads its user, password and init script only when its volume is empty. To apply a change,
 run `docker compose down --volumes` and then `make up`. This deletes the data of every service.
+
+Windows Smart App Control can block an unsigned file inside a Python package. On 2026-12-22 it
+blocked `_pairwise_fast` in scikit-learn 1.10.0, so the project pins 1.8.0. If you see the error, run
+`uv sync` to install the locked versions. If another package is blocked, try a different version of
+it and lock that one.

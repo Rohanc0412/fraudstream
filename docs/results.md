@@ -59,3 +59,19 @@ Measured on 2026-12-22 on the same machine, with `transactions.parquet` and the 
 The rows add up to the 1,852,394 in the file, and no `trans_num` is in two splits. Splitting takes
 0.4 s (single run, file already in memory). Fraud is rarer in `replay` than in the splits used for
 training and evaluation.
+
+## Baseline model
+
+Measured on 2026-12-22 on the same machine, in a Linux container (Python 3.12.16) limited to 8
+threads. LightGBM on raw features with the settings in `config/model.yaml`: fitted on `train`, scored
+on `val`.
+
+| Data | `val_pr_auc` | Fraud rate in `val` |
+| --- | --- | --- |
+| Sparkov, `sparkov` profile | 0.9073 | 0.65% |
+| Test fixture, `fixture` profile | 0.8670 | 0.90% |
+
+Random scores would give a PR-AUC close to the fraud rate. Two runs on the Sparkov data, one with the
+MLflow server and one offline, gave the same value to all digits. They took 7 s and 11 s, including
+loading, validation and logging. The offline run on Windows with scikit-learn 1.8.0 gave the same value
+in 13 s.
