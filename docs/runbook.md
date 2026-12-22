@@ -100,6 +100,9 @@ The services listen on 127.0.0.1 only.
 | Training hangs with every core busy | Several trainings compete for threads | Set `OMP_NUM_THREADS=8` |
 | `Application Control policy has blocked this file` | Smart App Control blocks a package file | See below |
 | `cannot import name 'infer_dtype_from_object'` | pandas 3.1 or later with Evidently | Run `uv sync` (ADR-0021) |
+| `ConfigurationError` naming `fp_cost` | Invalid `thresholds` settings | Fix `config/model.yaml` |
+| `DataValidationError`: needs fraud and legitimate | The split has one class only | Use a longer period |
+| `null` metrics in `slices.json` | The slice has one class only | None needed (ADR-0025) |
 | `ClockNotStartedError` | Event time was read before the first event | Call `advance` first |
 | Features ignore a change to the feature code | The cached table is reused | Delete `data/processed/features` |
 | `FileNotFoundError` for `transactions.parquet` | Data not ingested | Run the ingest command |

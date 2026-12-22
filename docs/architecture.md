@@ -8,7 +8,8 @@ This is the target design. Ingestion, table validation, the time split, baseline
 services, client factories, settings, logging and the event-time clock exist today. The features
 from card history and the stores for card state exist too. The batch feature builder uses them to
 write the feature table, which no training stage reads yet. Baseline training validates and splits
-the ingested table, then logs a run to MLflow. It registers no model yet.
+the ingested table, then logs a run to MLflow. It registers no model yet. The evaluation and threshold
+functions exist, but no pipeline calls them yet.
 
 ```mermaid
 flowchart LR
@@ -39,6 +40,8 @@ flowchart LR
 | Card state stores | `src/fraudstream/features/state_store.py` | Built; only the batch builder uses one |
 | Batch feature builder | `src/fraudstream/features/batch_feature_builder.py` | Built; no model reads its table yet |
 | Baseline training | `src/fraudstream/training/train_baseline.py` | Built |
+| Evaluation | `src/fraudstream/training/evaluation.py` | Built; the baseline uses only `pr_auc` |
+| Threshold choice | `src/fraudstream/training/thresholds.py` | Built; no pipeline calls it yet |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Local services | `docker-compose.yml` | Built |
 | Event-time clock | `src/fraudstream/sim_clock.py` | Built |

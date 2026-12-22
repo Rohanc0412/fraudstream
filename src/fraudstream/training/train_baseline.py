@@ -18,7 +18,6 @@ import mlflow
 import mlflow.lightgbm
 import pandas as pd
 import yaml
-from sklearn.metrics import average_precision_score  # type: ignore[import-untyped]
 
 from fraudstream.clients.mlflow import select_experiment, select_offline_experiment
 from fraudstream.data.ingest import DEFAULT_OUTPUT_PATH
@@ -27,6 +26,7 @@ from fraudstream.data.time_split import DEFAULT_PROFILE, split_by_time
 from fraudstream.features.feature_engineering import compute_raw_features
 from fraudstream.logging_config import get_logger
 from fraudstream.settings import Settings
+from fraudstream.training.evaluation import pr_auc
 
 MODEL_CONFIG_PATH = Path("config/model.yaml")
 OFFLINE_STORE_DIR = Path("mlruns")
@@ -89,7 +89,7 @@ def compute_pr_auc(model: lgb.Booster, transactions: pd.DataFrame) -> float:
         fraud rate.
     """
     scores = model.predict(compute_raw_features(transactions))
-    return float(average_precision_score(transactions["is_fraud"], scores))
+    return pr_auc(transactions["is_fraud"], scores)
 
 
 def log_baseline_run(

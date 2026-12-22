@@ -14,7 +14,7 @@ KAGGLE := uv run kaggle
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
 	verify verify-stack verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
-	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10
+	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -85,7 +85,7 @@ train-baseline: export PYTHONUTF8 := 1
 train-baseline: ## Train the baseline model and log it to MLflow (needs make up and ingested data)
 	uv run python -m fraudstream.training.train_baseline
 
-verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 ## Run every check that needs no running services
+verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 ## Run every check that needs no running services
 
 verify-stack: verify-t02 verify-t09-stack ## Run every check that needs running services
 
@@ -126,3 +126,6 @@ verify-t09-stack: ## Repeat the state store comparison with the real Redis (need
 
 verify-t10: ## Verify the feature table on the test fixture
 	uv run pytest -q tests/unit/features/test_batch_feature_builder.py
+
+verify-t11: ## Verify the evaluation metrics and the choice of thresholds
+	uv run pytest -q tests/unit/training/test_evaluation.py tests/unit/training/test_thresholds.py
