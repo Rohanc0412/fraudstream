@@ -1,0 +1,27 @@
+# FraudStream
+
+FraudStream scores card transactions for fraud as they arrive on a Kafka stream. It watches for
+drift, retrains when the data changes, and releases a new model only after a promotion gate, a
+shadow run and a canary, with automatic rollback.
+
+**Status:** the package skeleton, client factories and quality checks exist. Data, training,
+streaming and serving are not built yet.
+
+## Quickstart
+
+You need [uv](https://docs.astral.sh/uv/), Node.js, GNU Make and Git. On Windows, install Git for
+Windows in its default folder; Make runs its recipes in Git Bash.
+
+```bash
+uv sync                    # create .venv with the locked dependencies
+uv run pre-commit install  # turn on the commit hooks
+make verify                # run every check that needs no running services
+make help                  # list all commands
+```
+
+## Documentation
+
+- [Architecture](docs/architecture.md): components and data flow
+- [Decisions](docs/decisions.md): design choices and their trade-offs
+- [Runbook](docs/runbook.md): commands, configuration and fixes for common failures
+- [Code tour](docs/code-tour.md): where each concept lives in the code

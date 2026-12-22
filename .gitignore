@@ -1,1 +1,25 @@
+# Local settings and secrets
 .claude/settings.local.json
+.env
+
+# Data and model artifacts (anchored: src/fraudstream/data/ is source code)
+/data/
+/mlruns/
+/mlartifacts/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+/dist/
+.coverage
+.coverage.*
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Frontend and docs builds
+node_modules/
+/frontend/dist/
+/site/
+.lycheecache

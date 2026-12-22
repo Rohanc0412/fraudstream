@@ -1,0 +1,86 @@
+[project]
+name = "fraudstream"
+version = "0.1.0"
+description = "Real-time card-fraud scoring with drift detection, retraining and safe model rollout"
+readme = "README.md"
+authors = [{ name = "Rohan Chandrashekar" }]
+requires-python = "==3.12.*"
+dependencies = [
+    "confluent-kafka>=2.16.2",
+    "evidently>=0.7.23",
+    "fastapi>=0.165.2",
+    "lightgbm>=4.7.0",
+    "mlflow>=3.19.0",
+    "optuna>=5.1.0",
+    "pandas>=3.1.2",
+    "pandera>=0.37.1",
+    "prefect>=3.9.8",
+    "prometheus-client>=0.27.0",
+    "psycopg[binary]>=3.3.10",
+    "pyarrow>=26.0.1",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pyyaml>=6.0.5",
+    "redis>=8.2.1",
+    "scikit-learn>=1.10.0",
+    "shap>=0.54.1",
+    "uvicorn>=0.58.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mkdocs-material>=9.8.3",
+    "mypy>=2.5.0",
+    "pandas-stubs>=3.1.2.261202",
+    "pip-audit>=2.10.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.8",
+    "types-pyyaml>=6.0.12.20261220",
+    "types-redis>=4.6.0.20241004",
+    "vulture>=2.16",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "N", "UP", "B", "SIM", "C4", "PT", "RUF", "ERA", "ARG", "TD", "FIX", "S", "D",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# pytest uses assert, and test names already say what each test does.
+"tests/**" = ["S101", "D103"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config"]
+markers = [
+    "unit: no network or Docker",
+    "integration: needs running services (make up)",
+    "e2e: exercises the whole system",
+]
+
+[tool.coverage.run]
+source = ["fraudstream"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = true
