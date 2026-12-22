@@ -4,7 +4,7 @@ Purpose: explain the components, how data moves between them, and what is built 
 
 ## Data flow
 
-This is the target design. Only the client factories, settings and logging exist today.
+This is the target design. The local services, client factories, settings and logging exist today.
 
 ```mermaid
 flowchart LR
@@ -23,9 +23,25 @@ flowchart LR
 | Component | Code | Status |
 | --- | --- | --- |
 | Client factories | `src/fraudstream/clients/` | Built |
+| Local services | `docker-compose.yml` | Built |
 | Settings | `src/fraudstream/settings.py` | Built |
 | JSON logging | `src/fraudstream/logging_config.py` | Built |
 | Other packages under `src/fraudstream/` | One package per pipeline stage | Not built |
+
+## Local services
+
+`make up` starts these containers. They reach each other by service name; programs on the host use
+the published ports, which are open on 127.0.0.1 only.
+
+| Service | Role | Address for containers | Data volume |
+| --- | --- | --- | --- |
+| Redpanda | Kafka-compatible broker, one node | `redpanda:29092` | `redpanda-data` |
+| Redis | Card state and `canary_pct` | `redis:6379` | `redis-data` |
+| Postgres | Databases `fraud` and `mlflow` | `postgres:5432` | `postgres-data` |
+| MLflow | Tracking server, model registry and artifact proxy | `mlflow:5000` | `mlflow-artifacts` |
+| Prefect | Pipeline scheduling and run history | `prefect:4200` | `prefect-data` |
+| Prometheus | Scrapes itself and Redpanda | `prometheus:9090` | `prometheus-data` |
+| Grafana | Dashboards, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
 
 ## Topics, tables and aliases
 

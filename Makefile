@@ -11,8 +11,8 @@ LINT_CHECKS := lint-ruff lint-format lint-types lint-dead-code lint-duplication 
 DOCS_CHECKS := docs-build docs-style docs-links
 
 .DEFAULT_GOAL := help
-.PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve verify verify-stack \
-	verify-t01
+.PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down verify \
+	verify-stack verify-t01 verify-t02
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -56,10 +56,15 @@ docs-links: ## Check links in Markdown files
 docs-serve: ## Serve the docs locally with live reload
 	uv run mkdocs serve
 
+up: ## Start the local services and wait until all are healthy
+	docker compose up -d --wait
+
+down: ## Stop the local services and keep their data
+	docker compose down
+
 verify: verify-t01 ## Run every check that needs no running services
 
-verify-stack: ## Run every check that needs running services (none yet)
-	@echo "verify-stack: no checks yet"
+verify-stack: verify-t02 ## Run every check that needs running services
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -67,3 +72,6 @@ verify-t01: ## Verify the package skeleton, tooling and hooks
 	$(MAKE) --no-print-directory test
 	uv run pre-commit run --all-files
 	uv run python scripts/verify/check_secret_scan.py
+
+verify-t02: ## Verify that every local service answers (needs make up)
+	uv run python scripts/verify/stack_health.py

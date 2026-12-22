@@ -45,6 +45,11 @@ dev = [
     "types-redis>=4.6.0.20241004",
     "vulture>=2.16",
 ]
+# Installed in the MLflow server image; versions are locked together with the client's.
+mlflow-server = [
+    "mlflow>=3.19.0",
+    "psycopg[binary]>=3.3.10",
+]
 
 [tool.ruff]
 line-length = 100

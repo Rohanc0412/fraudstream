@@ -1,0 +1,153 @@
+# Local services for FraudStream. Start with `make up`; credentials come from .env.
+# Every port is published on 127.0.0.1 only: Redis, Kafka, MLflow and Prefect have no login here.
+name: fraudstream
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 90s
+  # Probe often while starting, so `docker compose up --wait` returns soon after a service is ready.
+  start_interval: 2s
+
+services:
+  redpanda:
+    image: redpandadata/redpanda:v26.3.2
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      # Host clients use 127.0.0.1:9092; containers on this network use redpanda:29092.
+      - --kafka-addr=host://0.0.0.0:9092,internal://0.0.0.0:29092
+      - --advertise-kafka-addr=host://127.0.0.1:9092,internal://redpanda:29092
+      - --rpc-addr=0.0.0.0:33145
+      - --advertise-rpc-addr=redpanda:33145
+    ports:
+      - "127.0.0.1:9092:9092"
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, "rpk cluster health | grep -qE 'Healthy:.+true'"]
+
+  redis:
+    image: redis:8.12.2-alpine3.23
+    # The append-only file keeps card state across a crash, not only a clean stop.
+    command: [redis-server, --appendonly, "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, "redis-cli ping | grep -q PONG"]
+
+  postgres:
+    image: postgres:18.7-alpine3.25
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?copy .env.example to .env and set it}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env and set it}
+      POSTGRES_DB: postgres
+    configs:
+      - source: create-databases
+        target: /docker-entrypoint-initdb.d/create_databases.sql
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # Since version 18 the image keeps its data in a versioned folder below this path.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      <<: *healthcheck
+      # The temporary server that runs the init script has no TCP port, so test over TCP.
+      test: [CMD-SHELL, 'pg_isready --host=127.0.0.1 --username="$$POSTGRES_USER" --dbname=fraud']
+
+  mlflow:
+    build:
+      context: .
+      dockerfile: deploy/docker/mlflow.Dockerfile
+    environment:
+      # The driver reads PGUSER and PGPASSWORD, so the password never needs URL encoding.
+      MLFLOW_BACKEND_STORE_URI: postgresql+psycopg://postgres:5432/mlflow
+      PGUSER: ${POSTGRES_USER:?copy .env.example to .env and set it}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env and set it}
+      # MLflow rejects other Host headers; containers call it by its service name.
+      MLFLOW_SERVER_ALLOWED_HOSTS: localhost:5000,127.0.0.1:5000,mlflow:5000
+      # Background jobs serve LLM features this project does not use; they cost over 1 GB of memory.
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - mlflow-artifacts:/mlartifacts
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request as r; r.urlopen('http://127.0.0.1:5000/health', timeout=4)
+
+  prefect:
+    image: prefecthq/prefect:3.9.8-python3.12
+    command: [prefect, server, start, --host, 0.0.0.0]
+    environment:
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:4200:4200"
+    volumes:
+      - prefect-data:/root/.prefect
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request as r; r.urlopen('http://127.0.0.1:4200/api/health', timeout=4)
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"]
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?copy .env.example to .env and set it}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?copy .env.example to .env and set it}
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/api/health"]
+
+configs:
+  # Postgres runs this once, when its volume is empty.
+  create-databases:
+    content: |
+      CREATE DATABASE mlflow;
+      CREATE DATABASE fraud;
+
+volumes:
+  redpanda-data:
+  redis-data:
+  postgres-data:
+  mlflow-artifacts:
+  prefect-data:
+  prometheus-data:
+  grafana-data:
