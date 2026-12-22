@@ -1,10 +1,50 @@
-"""Tests for the features of a single transaction."""
+"""Tests for the features of a transaction, with and without card history."""
+
+import json
+from collections import deque
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta, timezone
 
 import pandas as pd
 import pytest
 
 from fraudstream.data.schemas import load_categories
-from fraudstream.features.feature_engineering import compute_haversine_km, compute_raw_features
+from fraudstream.exceptions import DataValidationError
+from fraudstream.features.feature_engineering import (
+    FEATURE_NAMES,
+    CardState,
+    compute_features,
+    compute_haversine_km,
+    compute_raw_features,
+    update_state,
+)
+
+NOW = datetime(2020, 3, 9, 23, 59, 59, tzinfo=UTC)
+HOUR = 3600
+DAY = 24 * HOUR
+WEEK = 7 * DAY
+
+
+def create_event(seconds_ago: float = 0, **changes: object) -> dict[str, object]:
+    """Create one transaction as the stream passes it, a number of seconds before NOW."""
+    values = {
+        "ts": NOW - timedelta(seconds=seconds_ago),
+        "amt": 12.5,
+        "category": "travel",
+        "lat": 0.0,
+        "long": 0.0,
+        "merch_lat": 0.0,
+        "merch_long": 1.0,
+    }
+    return values | changes
+
+
+def create_state(*events: tuple[float, float]) -> CardState:
+    """Create the state after transactions given as seconds before NOW and amount."""
+    state = CardState()
+    for seconds_ago, amt in events:
+        state = update_state(create_event(seconds_ago, amt=amt), state)
+    return state
 
 
 def create_transaction(**changes: object) -> pd.DataFrame:
@@ -68,3 +108,162 @@ def test_compute_haversine_km_known_points_returns_distance(
     coordinates = [pd.Series([float(value)]) for value in (*start, *end)]
 
     assert compute_haversine_km(*coordinates).iloc[0] == pytest.approx(expected_km, abs=0.1)
+
+
+@pytest.mark.unit
+def test_compute_haversine_km_single_values_equal_column() -> None:
+    points = (40.7128, -74.0060, 51.5074, -0.1278)
+
+    distance = compute_haversine_km(*points)
+
+    column = compute_haversine_km(*(pd.Series([value]) for value in points))
+    assert distance == pytest.approx(column.iloc[0], rel=1e-12)
+
+
+@pytest.mark.unit
+def test_compute_features_first_transaction_returns_defaults() -> None:
+    features = compute_features(create_event(), CardState())
+
+    assert features == {
+        **{f"cnt_{window}": 0 for window in ("1h", "24h", "7d")},
+        **{f"sum_amt_{window}": 0 for window in ("1h", "24h", "7d")},
+        **{f"max_amt_{window}": 0 for window in ("1h", "24h", "7d")},
+        "secs_since_last": -1,
+        "amt_to_card_avg": 1,
+        "dist_km": pytest.approx(111.195, abs=0.001),
+        "hour": 23,
+        "category": "travel",
+        "amt": 12.5,
+    }
+
+
+@pytest.mark.unit
+def test_compute_features_with_history_returns_window_statistics() -> None:
+    state = create_state((3 * DAY, 60.0), (2 * HOUR, 10.0), (120, 20.0), (60, 10.0))
+
+    features = compute_features(create_event(amt=50.0), state)
+
+    assert [features[f"cnt_{window}"] for window in ("1h", "24h", "7d")] == [2, 3, 4]
+    assert [features[f"sum_amt_{window}"] for window in ("1h", "24h", "7d")] == [30, 40, 100]
+    assert [features[f"max_amt_{window}"] for window in ("1h", "24h", "7d")] == [20, 20, 60]
+    assert features["secs_since_last"] == 60
+    assert features["amt_to_card_avg"] == 2
+
+
+@pytest.mark.unit
+def test_compute_features_keys_follow_feature_names() -> None:
+    assert tuple(compute_features(create_event(), CardState())) == FEATURE_NAMES
+
+
+@pytest.mark.unit
+def test_compute_features_leaves_inputs_unchanged() -> None:
+    # The first event is outside every window, so an eviction here would show.
+    state = CardState(
+        deque([(NOW.timestamp() - WEEK - 1, 5.0)]), NOW.timestamp() - WEEK - 1, 1, 5.0
+    )
+    event = create_event()
+    state_before, event_before = deepcopy(state), deepcopy(event)
+
+    compute_features(event, state)
+
+    assert state == state_before
+    assert event == event_before
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("window", "seconds"), [("1h", HOUR), ("24h", DAY), ("7d", WEEK)])
+def test_compute_features_window_includes_only_its_exact_start(window: str, seconds: int) -> None:
+    at_start = compute_features(create_event(), create_state((seconds, 1.0)))
+    before_start = compute_features(create_event(), create_state((seconds + 1, 1.0)))
+
+    assert at_start[f"cnt_{window}"] == 1
+    assert before_start[f"cnt_{window}"] == 0
+
+
+@pytest.mark.unit
+def test_compute_features_prior_event_in_same_second_is_counted() -> None:
+    features = compute_features(create_event(), create_state((0, 1.0)))
+
+    assert features["cnt_1h"] == 1
+    assert features["secs_since_last"] == 0
+
+
+@pytest.mark.unit
+def test_compute_features_average_includes_evicted_events() -> None:
+    state = create_state((30 * DAY, 30.0), (HOUR, 10.0))
+
+    features = compute_features(create_event(amt=40.0), state)
+
+    assert features["cnt_7d"] == 1
+    assert features["amt_to_card_avg"] == 2
+
+
+@pytest.mark.unit
+def test_compute_features_hour_is_utc_for_other_timezone() -> None:
+    local_time = NOW.astimezone(timezone(timedelta(hours=5, minutes=30)))
+
+    assert compute_features(create_event(ts=local_time), CardState())["hour"] == 23
+
+
+@pytest.mark.unit
+def test_compute_features_ts_without_timezone_raises() -> None:
+    with pytest.raises(DataValidationError, match="timezone"):
+        compute_features(create_event(ts=NOW.replace(tzinfo=None)), CardState())
+
+
+@pytest.mark.unit
+def test_compute_features_fixture_card_matches_search_of_all_prior_rows(
+    clean: pd.DataFrame,
+) -> None:
+    card = clean[clean["card_id"] == clean["card_id"].mode()[0]].head(300)
+    state = CardState()
+
+    for position, event in enumerate(card.to_dict("records")):
+        features = compute_features(event, state)
+        state = update_state(event, state)
+
+        prior = card.iloc[:position]
+        for window, seconds in (("1h", HOUR), ("24h", DAY), ("7d", WEEK)):
+            amounts = prior.loc[prior["ts"] >= event["ts"] - pd.Timedelta(seconds=seconds), "amt"]
+            assert features[f"cnt_{window}"] == len(amounts)
+            assert features[f"sum_amt_{window}"] == pytest.approx(amounts.sum())
+
+
+@pytest.mark.unit
+def test_update_state_appends_event_and_updates_counters() -> None:
+    state = update_state(create_event(amt=20.0), create_state((60, 10.0)))
+
+    now = NOW.timestamp()
+    assert state == CardState(deque([(now - 60, 10.0), (now, 20.0)]), now, 2, 30.0)
+
+
+@pytest.mark.unit
+def test_update_state_evicts_only_events_older_than_seven_days() -> None:
+    state = create_state((WEEK + 2, 1.0), (WEEK + 1, 2.0), (WEEK, 3.0), (0, 4.0))
+
+    assert [amt for _, amt in state.events] == [3.0, 4.0]
+    assert state.n_total == 4
+
+
+@pytest.mark.unit
+def test_update_state_leaves_given_state_unchanged() -> None:
+    state = create_state((WEEK + 1, 1.0))
+    before = deepcopy(state)
+
+    update_state(create_event(), state)
+
+    assert state == before
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(CardState(), id="empty"),
+        pytest.param(create_state((0.123457, 0.1), (0, 0.2)), id="fractions"),
+    ],
+)
+def test_card_state_round_trip_through_json_returns_equal_state(state: CardState) -> None:
+    restored = CardState.from_dict(json.loads(json.dumps(state.to_dict())))
+
+    assert restored == state

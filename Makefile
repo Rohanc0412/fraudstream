@@ -14,7 +14,7 @@ KAGGLE := uv run kaggle
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data train-baseline \
 	verify verify-stack verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
-	verify-t07
+	verify-t07 verify-t08
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -82,7 +82,7 @@ train-baseline: export PYTHONUTF8 := 1
 train-baseline: ## Train the baseline model and log it to MLflow (needs make up and ingested data)
 	uv run python -m fraudstream.training.train_baseline
 
-verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 ## Run every check that needs no running services
+verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 ## Run every check that needs no running services
 
 verify-stack: verify-t02 ## Run every check that needs running services
 
@@ -111,3 +111,6 @@ verify-t06: ## Verify the time-based splits on the test fixture
 verify-t07: ## Verify baseline training on the test fixture with an offline MLflow store
 	uv run pytest -q tests/unit/features/test_feature_engineering.py \
 		tests/unit/clients/test_mlflow.py tests/unit/training/test_train_baseline.py
+
+verify-t08: ## Verify the card-history features and the card state
+	uv run pytest -q tests/unit/features/test_feature_engineering.py
