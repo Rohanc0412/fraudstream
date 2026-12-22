@@ -13,6 +13,7 @@ Run `make help` for the full list.
 | `make lint` | Run every static check |
 | `make test` | Run the tests and enforce the 80% coverage floor |
 | `make verify` | Run every check that needs no running services |
+| `uv run python tests/fixtures/generate_sparkov_fixture.py` | Regenerate the test fixture |
 | `make up` | Start the local services and wait until all are healthy |
 | `make down` | Stop the local services and keep their data |
 | `make verify-stack` | Run every check that needs running services |
@@ -71,6 +72,8 @@ The services listen on 127.0.0.1 only.
 | `UnicodeEncodeError` from MLflow on Windows | Redirected output is not UTF-8 | Set `PYTHONUTF8=1` |
 | Make cannot start Bash on Windows | Git is not in its default folder | `make SHELL=<path to bash.exe>` |
 | `lychee: command not found` | lychee is not installed | See [Commands](#commands) |
+| `ClockNotStartedError` | Event time was read before the first event | Call `advance` first |
+| Fixture test fails | The CSV and its generator differ | Regenerate the fixture |
 | Hygiene check: outside the layout | The file has no place in the AGENTS.md tree | Move it |
 
 Postgres reads its user, password and init script only when its volume is empty. To apply a change,

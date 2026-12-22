@@ -12,7 +12,7 @@ DOCS_CHECKS := docs-build docs-style docs-links
 
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down verify \
-	verify-stack verify-t01 verify-t02
+	verify-stack verify-t01 verify-t02 verify-t03
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -62,7 +62,7 @@ up: ## Start the local services and wait until all are healthy
 down: ## Stop the local services and keep their data
 	docker compose down
 
-verify: verify-t01 ## Run every check that needs no running services
+verify: verify-t01 verify-t03 ## Run every check that needs no running services
 
 verify-stack: verify-t02 ## Run every check that needs running services
 
@@ -75,3 +75,6 @@ verify-t01: ## Verify the package skeleton, tooling and hooks
 
 verify-t02: ## Verify that every local service answers (needs make up)
 	uv run python scripts/verify/stack_health.py
+
+verify-t03: ## Verify the test fixture and the event-time clock
+	uv run pytest -q tests/unit/fixtures tests/unit/test_sim_clock.py

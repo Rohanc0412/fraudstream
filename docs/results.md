@@ -15,3 +15,15 @@ Measured on 2026-12-22. Machine: Intel Core i9-14900HX, 32 GB RAM, Windows 11, D
 | MLflow memory when idle, background jobs off (current setting) | 0.62 GiB |
 | TCP connection to MLflow through `localhost` | 2.04 s |
 | TCP connection to MLflow through `127.0.0.1` | under 1 ms |
+
+## Test fixture
+
+Measured on 2026-12-22 on the same machine.
+
+| Measurement | Value |
+| --- | --- |
+| Size of `sparkov_small.csv` | 4.37 MB |
+| PR-AUC of LightGBM on amount, hour and category (first 15,000 rows train, last 5,000 test) | 0.98 |
+
+Fraud makes up 1% of the test rows. The score only shows that the fixture has a pattern to learn;
+it says nothing about results on real data.

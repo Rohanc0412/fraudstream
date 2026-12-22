@@ -14,6 +14,9 @@ Purpose: map each concept to the file and function that implements it.
 | Fail-fast configuration | `settings.py` | `Settings` | Required variables, secrets masked |
 | Structured logs | `logging_config.py` | `get_logger` | One JSON object per line |
 | Error hierarchy | `exceptions.py` | `FraudStreamError` | One base class to catch |
+| Event-time clock | `sim_clock.py` | `SimClock.advance` | Keeps the latest time, under a lock |
+| Wall-clock ban | `tests/unit/test_sim_clock.py` | `find_wall_clock_reads` | Reads the syntax tree |
+| Test data | `tests/fixtures/generate_sparkov_fixture.py` | `write_fixture` | Seeded, same bytes |
 | Local service stack | `docker-compose.yml` | `services` | Health-gated start, named volumes |
 | MLflow server image | `deploy/docker/mlflow.Dockerfile` | `build` stage | Installs from `uv.lock` |
 | Stack health check | `scripts/verify/stack_health.py` | `main` | Probes every service in parallel |

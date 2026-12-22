@@ -249,3 +249,52 @@ that group from `uv.lock`. The server proxies artifacts, so clients need only it
 
 - Upgrading MLflow in `uv.lock` upgrades the client; rebuild the image to upgrade the server.
 - Any change to `uv.lock` or `pyproject.toml` reinstalls the packages on the next build.
+
+## ADR-0012: One in-process clock that never moves backwards
+
+### Context
+
+Windows, label delays and rollouts need one meaning of "now" (ADR-0003). Events from different
+partitions can arrive slightly out of order, and several threads can read the time.
+
+### Decision
+
+`SimClock` keeps the latest event time it has seen, in UTC, behind a lock. An earlier time changes
+nothing. Reading it before the first event raises `ClockNotStartedError`, and a time without a
+timezone is rejected. Each process shares one instance, `sim_clock`. A test scans the syntax tree of
+`src/` and fails on wall-clock reads outside `serving/` and `monitoring/metrics.py`.
+
+### Alternatives considered
+
+- Returning `None` or 1970 before the first event: no exception, but wrong windows go unnoticed.
+- A clock in Redis: shared by all processes, but adds a network call per event.
+- A text search for `datetime.now`: shorter, but misses import aliases and flags comments.
+
+### Consequences
+
+- One event with a time far in the future moves the clock for good, so validation must come first.
+- Other processes do not see the scorer's clock and need the time from stored data.
+
+## ADR-0013: Synthetic test fixture kept in Git
+
+### Context
+
+Unit tests need Sparkov-shaped data with fraud a model can learn. The real files are large and are
+not in the repository.
+
+### Decision
+
+A seeded generator that uses only the standard library writes `sparkov_small.csv`. Both are in Git,
+and a test compares their bytes. The seed is a constant in the generator, because `config/` holds
+settings for the pipeline, not for test data.
+
+### Alternatives considered
+
+- A sample of the real data: more realistic, but random rows break each card's history.
+- Generating the file on each test run: nothing to store, but changes to the data go unseen.
+- NumPy or Faker: less code, but an upgrade can change the output.
+
+### Consequences
+
+- The repository grows by 4.4 MB, and again by the compressed size each time the data changes.
+- Fraud is easier to find than in real data, so scores on the fixture say nothing about the model.

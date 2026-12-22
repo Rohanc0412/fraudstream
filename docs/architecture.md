@@ -4,7 +4,8 @@ Purpose: explain the components, how data moves between them, and what is built 
 
 ## Data flow
 
-This is the target design. The local services, client factories, settings and logging exist today.
+This is the target design. The local services, client factories, settings, logging
+and event-time clock exist today.
 
 ```mermaid
 flowchart LR
@@ -24,6 +25,7 @@ flowchart LR
 | --- | --- | --- |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Local services | `docker-compose.yml` | Built |
+| Event-time clock | `src/fraudstream/sim_clock.py` | Built |
 | Settings | `src/fraudstream/settings.py` | Built |
 | JSON logging | `src/fraudstream/logging_config.py` | Built |
 | Other packages under `src/fraudstream/` | One package per pipeline stage | Not built |
