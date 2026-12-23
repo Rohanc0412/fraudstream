@@ -28,3 +28,7 @@ tuning:
 thresholds:
   fp_cost: 15 # Dollars lost per declined legitimate transaction; missed fraud costs its amount
   review_fraction: 0.5 # Review threshold as a fraction of the decline threshold
+# Limits that a new model version must meet on holdout to replace the champion.
+promotion_gate:
+  min_pr_auc_gain: 0.005 # PR-AUC must be at least this much higher than the champion's
+  max_slice_drop: 0.03 # Largest allowed fall in PR-AUC of any category or part of the day

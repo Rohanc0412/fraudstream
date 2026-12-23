@@ -19,6 +19,8 @@ from fraudstream.data.time_split import split_by_time
 from fraudstream.exceptions import DataValidationError
 from fraudstream.features import batch_feature_builder
 from fraudstream.pipelines import training_pipeline as pipeline
+from fraudstream.registry.model_aliases import CHALLENGER, CHAMPION, ModelAliases
+from fraudstream.registry.model_loader import score
 from fraudstream.training import train_baseline
 from fraudstream.training.evaluation import pr_auc
 from fraudstream.training.thresholds import choose_thresholds, load_threshold_config
@@ -89,15 +91,30 @@ def runs(
 def score_with_registered_model(version: ModelVersion, rows: pd.DataFrame) -> np.ndarray:
     """Score rows with the model as the registry returns it."""
     model = mlflow.lightgbm.load_model(f"models:/{version.name}/{version.version}")
-    return pipeline.score(model, rows)
+    return score(model, rows)
 
 
 @pytest.mark.unit
 def test_main_offline_registers_one_finished_version_per_run(runs: PipelineRuns) -> None:
     assert [int(version.version) for version in runs.versions] == [1, 2]
     assert [parent.info.status for parent in runs.parents] == ["FINISHED", "FINISHED"]
-    # Only the promotion gate may choose what goes live.
-    assert not MlflowClient().get_registered_model(runs.versions[0].name).aliases
+
+
+@pytest.mark.unit
+def test_main_offline_first_version_becomes_champion(runs: PipelineRuns) -> None:
+    assert runs.parents[0].data.tags["gate_result"] == "bootstrap"
+
+
+@pytest.mark.unit
+def test_main_offline_equal_second_version_is_rejected(runs: PipelineRuns) -> None:
+    tags = runs.parents[1].data.tags
+
+    assert tags["gate_result"] == "rejected"
+    assert tags["gate_reasons"] == "pr_auc"
+    assert tags["gate_champion_version"] == "1"
+    aliases = ModelAliases(MlflowClient(), runs.versions[0].name)
+    assert aliases.get(CHAMPION) == "1"
+    assert aliases.get(CHALLENGER) is None
 
 
 @pytest.mark.unit

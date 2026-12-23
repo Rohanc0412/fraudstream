@@ -20,7 +20,7 @@ Run `make help` for the full list.
 | `make up` | Start the local services and wait until all are healthy |
 | `make train-baseline` | Train the baseline and log it to the MLflow server |
 | `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
-| `make train` | Tune, train, evaluate and register a model; `--trials` sets the number of trials |
+| `make train` | Tune, train, register and gate a model; `--trials` sets the number of trials |
 | `make train-smoke` | The same on the test fixture with 3 trials, logged to `mlruns/`, without services |
 | `make down` | Stop the local services and keep their data |
 | `make verify-stack` | Run every check that needs running services |
@@ -44,6 +44,10 @@ login, create an API token in your Kaggle account settings and save it as `~/.ka
 `uv run python -m fraudstream.pipelines.training_pipeline --trials 10`. With `--offline` it logs to
 `mlruns/` and starts its own Prefect server, so no service is needed. `make train-smoke` needs only
 `.env`, because ingestion reads `CARD_ID_SALT`. Flow runs are at <http://127.0.0.1:4200>.
+
+To see why a version was not promoted, open its run in MLflow and read the tags `gate_result` and
+`gate_reasons`. The reasons are explained in [Architecture](architecture.md#training-pipeline).
+Offline runs share one registry in `mlruns/`, so a smoke model can become the champion there.
 
 Validation reports are in `logs/validation`, which Git ignores. Each is named after the latest event
 time in the failed table, such as `20190301T235959Z.csv`. Repeated failures add `-2`, `-3`, and so
@@ -110,6 +114,9 @@ The services listen on 127.0.0.1 only.
 | `ConfigurationError` naming `fp_cost` | Invalid `thresholds` settings | Fix `config/model.yaml` |
 | `DataValidationError`: needs fraud and legitimate | The split has one class only | Use a longer period |
 | `ConfigurationError` naming a search range | Invalid `tuning` settings | Fix `config/model.yaml` |
+| `ConfigurationError` naming `promotion_gate` | Negative limit | Fix `config/model.yaml` |
+| New version rejected with `pr_auc` on unchanged data | It equals the champion | None needed (ADR-0028) |
+| `ModelRegistryError`: no `decline_threshold` | Version not from the pipeline | Run `make train` |
 | Prefect cannot connect to port 4200 | Prefect is not running | Run `make up`, or add `--offline` |
 | `null` metrics in `slices.json` | The slice has one class only | None needed (ADR-0025) |
 | `ClockNotStartedError` | Event time was read before the first event | Call `advance` first |

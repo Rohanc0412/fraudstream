@@ -146,3 +146,28 @@ settings and already reaches 0.982 on `val`. The other 29 trials add 0.005.
 
 The run took 11 min 45 s, with the test suite running next to it for part of that time. The best
 trial has 1,406 trees. `make train-smoke` takes 25 s, most of it to start Prefect.
+
+## Promotion gate
+
+Measured on 2026-12-22 on the same machine, on Windows, with the feature table and the `sparkov`
+profile. Every model uses the baseline's tree settings, is fitted on `train` or a part of it, gets its
+threshold from `val` and is measured on `holdout`.
+
+| Model | PR-AUC | PR-AUC of `gas_transport` | Decline threshold | False decline rate |
+| --- | --- | --- | --- | --- |
+| A: all of `train` | 0.976 | 0.997 | 0.05 | 0.17% |
+| B: random 5% of `train` | 0.932 | 0.955 | 0.01 | 0.19% |
+| C: `train` without fraud in `gas_transport` | 0.903 | 0.380 | 0.02 | 0.27% |
+
+| Champion | Challenger | Gate |
+| --- | --- | --- |
+| A | B | Rejected: `pr_auc`, `fdr` and 14 slices |
+| A | C | Rejected: `pr_auc`, `fdr`, `slice:gas_transport`, `slice:00-06`, `slice:06-12` |
+| A | A | Rejected: `pr_auc` |
+| B | A | Passed |
+
+One comparison takes 1.3 s for the 229,040 rows.
+
+A full `make train` on the same day, with 30 trials, unchanged data and `OMP_NUM_THREADS=8`, took about
+11 min 40 s. It gave the same `holdout` PR-AUC as version 1 (0.9823561080728815). Version 1 became the
+first champion, and the new version 2 was rejected with `pr_auc`.

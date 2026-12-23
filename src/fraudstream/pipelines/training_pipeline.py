@@ -1,9 +1,9 @@
 """Train, evaluate and register a fraud model as one Prefect flow.
 
 Runs after ingestion: validate, build_features, tune, train_final, evaluate, choose_thresholds,
-register. It upholds two design rules: splits are by time, so tuning and thresholds use val while
-the reported metrics come from holdout; and thresholds are tags of the model version. The new
-version gets no alias, because only the promotion gate decides what goes live.
+register, gate_and_promote. It upholds two design rules: splits are by time, so tuning and
+thresholds use val while the reported metrics and the gate use holdout; and thresholds are tags of
+the model version. A new version becomes champion only if it passes the gate or is the first one.
 
 Usage: uv run python -m fraudstream.pipelines.training_pipeline [--input PATH] [--features-dir PATH]
 [--profile NAME] [--trials N] [--offline]
@@ -20,6 +20,7 @@ import mlflow.lightgbm
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+from mlflow import MlflowClient
 from prefect import flow, task
 from prefect.cache_policies import NO_CACHE
 from prefect.settings import (
@@ -29,6 +30,7 @@ from prefect.settings import (
     temporary_settings,
 )
 
+from fraudstream.clients.mlflow import create_selected_store_client
 from fraudstream.data.ingest import DEFAULT_OUTPUT_PATH as DEFAULT_INPUT_PATH
 from fraudstream.data.schemas import validate
 from fraudstream.data.time_split import DEFAULT_PROFILE, split_by_time
@@ -36,6 +38,13 @@ from fraudstream.exceptions import DataValidationError
 from fraudstream.features.batch_feature_builder import DEFAULT_OUTPUT_DIR, build_features
 from fraudstream.features.feature_engineering import select_model_inputs
 from fraudstream.logging_config import get_logger
+from fraudstream.registry.model_aliases import CHAMPION, ModelAliases
+from fraudstream.registry.model_loader import (
+    DECLINE_THRESHOLD_TAG,
+    load_alias,
+    load_version,
+    score,
+)
 from fraudstream.training.evaluation import SLICES_FILE_NAME, evaluate
 from fraudstream.training.hyperparameter_tuning import (
     TuningConfig,
@@ -43,6 +52,7 @@ from fraudstream.training.hyperparameter_tuning import (
     load_tuning_config,
     tune,
 )
+from fraudstream.training.promotion_gate import gate, load_gate_config
 from fraudstream.training.thresholds import (
     Thresholds,
     choose_thresholds,
@@ -187,17 +197,46 @@ def register(model: lgb.Booster, model_name: str, tags: dict[str, str]) -> str:
     return str(mlflow.register_model(model_uri, model_name, tags=tags).version)
 
 
-def score(model: lgb.Booster, rows: pd.DataFrame) -> npt.NDArray[np.float64]:
-    """Compute fraud scores for rows of the feature table.
+@task(name="gate_and_promote", cache_policy=NO_CACHE)
+def gate_and_promote(
+    client: MlflowClient, model_name: str, version: str, holdout: pd.DataFrame
+) -> None:
+    """Make a new version the champion if it beats the current one, and log why or why not.
+
+    The run tag ``gate_result`` is ``passed``, ``rejected`` or ``bootstrap``, and ``gate_reasons``
+    lists what spoke against the version. ``bootstrap`` means that it became the first champion, so
+    there was nothing to compare it with.
 
     Args:
-        model: Fitted model.
-        rows: Feature table rows.
-
-    Returns:
-        One probability per row.
+        client: Client for the selected store.
+        model_name: Name of the model in the registry.
+        version: Number of the new version.
+        holdout: Feature table rows of the holdout split.
     """
-    return np.asarray(model.predict(select_model_inputs(rows)), dtype=np.float64)
+    aliases = ModelAliases(client, model_name)
+    if aliases.bootstrap() == version:
+        mlflow.set_tag("gate_result", "bootstrap")
+        return
+    champion = load_alias(client, model_name, CHAMPION)
+    has_passed, reasons = gate(champion, load_version(client, model_name, version), holdout)
+    mlflow.set_tags(
+        {
+            "gate_result": "passed" if has_passed else "rejected",
+            "gate_reasons": ",".join(reasons),
+            "gate_champion_version": champion.version,
+        }
+    )
+    get_logger("training_pipeline").info(
+        "gated model",
+        extra={
+            "model_version": version,
+            "champion_version": champion.version,
+            "has_passed": has_passed,
+            "reasons": reasons,
+        },
+    )
+    if has_passed:
+        aliases.promote(version)
 
 
 @flow(name="training-pipeline")
@@ -208,7 +247,7 @@ def training_pipeline(
     n_trials: int | None = None,
     is_offline: bool = False,
 ) -> str:
-    """Produce one registered model version from a file of transactions.
+    """Produce one registered model version and promote it if it beats the champion.
 
     Args:
         input_path: Parquet file from ingestion.
@@ -222,6 +261,7 @@ def training_pipeline(
     """
     model_config = load_model_config()
     tuning_config = load_tuning_config(n_trials)
+    load_gate_config()  # Invalid limits must also fail before the training.
     # Connect first, so an unreachable server fails before the training, not after it.
     experiment_id = select_store(model_config.experiment_name, is_offline)
 
@@ -244,7 +284,7 @@ def training_pipeline(
         mlflow.log_metrics({f"holdout_{name}": value for name, value in metrics.items()})
 
         tags = {
-            "decline_threshold": thresholds.decline_threshold,
+            DECLINE_THRESHOLD_TAG: thresholds.decline_threshold,
             "review_threshold": thresholds.review_threshold,
             **metrics,
         }
@@ -253,9 +293,13 @@ def training_pipeline(
             model_config.registered_model_name,
             {name: str(value) for name, value in tags.items()},
         )
-    get_logger("training_pipeline").info(
-        "registered model", extra={"model_version": version, "split_profile": profile, **tags}
-    )
+        get_logger("training_pipeline").info(
+            "registered model", extra={"model_version": version, "split_profile": profile, **tags}
+        )
+
+        gate_and_promote(
+            create_selected_store_client(), model_config.registered_model_name, version, holdout
+        )
     return version
 
 
@@ -280,7 +324,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     Args:
         arguments: Command-line arguments; None reads them from the process.
     """
-    parser = create_training_parser("Tune, train, evaluate and register a fraud model.")
+    parser = create_training_parser("Tune, train, evaluate, register and gate a fraud model.")
     parser.add_argument("--features-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--trials", type=int, help="tuning trials; default in config/model.yaml")
     options = parser.parse_args(arguments)

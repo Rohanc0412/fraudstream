@@ -18,3 +18,7 @@ class ClockNotStartedError(FraudStreamError):
 
 class ConfigurationError(FraudStreamError):
     """Raised when a file in config/ lacks a requested entry or holds invalid values."""
+
+
+class ModelRegistryError(FraudStreamError):
+    """Raised when the registry lacks a model version, alias or tag that a stage needs."""

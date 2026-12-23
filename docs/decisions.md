@@ -696,3 +696,39 @@ The feature cache of ADR-0024 is the only cache, so Prefect's own is off.
 - Comparing many versions on the same `holdout` slowly makes that score optimistic too.
 - A test checks that the final model gives the same `val` score as the best trial.
 - `--offline` needs neither the MLflow nor the Prefect server.
+
+## ADR-0028: Promotion gate against the champion on the same holdout
+
+### Context
+
+A retrained model can be worse than the live one, overall or only for some transactions. Metrics
+stored with an old version may come from other data, so they are not comparable.
+
+### Decision
+
+The training flow ends by scoring the champion and the new version on the same `holdout`. The new
+version must gain at least 0.005 PR-AUC, lose at most 0.03 in any category or part of the day, and
+not raise the false decline rate. Each model declines at its own threshold tag. The gate returns
+every reason, not only the first, and the MLflow run stores them as tags. `champion` moves only
+after a pass.
+
+If there is no champion, the lowest version number becomes champion. The flow loads the new version
+by its number and does not set `challenger`.
+
+### Alternatives considered
+
+- Comparing the metric tags of both versions: no scoring, but wrong as soon as `holdout` changes.
+- Setting `challenger` before the gate: the scorer sends canary traffic to that alias, so a rejected
+  model could receive live transactions.
+- Ignoring slices with few fraud rows: fewer false alarms, but hides the loss of a rare category.
+- Accepting any gain: promotes models whose gain is only noise.
+
+### Consequences
+
+- Retraining on unchanged data is always rejected with `pr_auc`.
+- Slices with only fraud or only legitimate transactions are not compared.
+- A slice with few fraud rows can fall by more than 0.03 by chance and block a good model. In the
+  Sparkov `holdout`, `travel` has 16.
+- The first champion is not compared with anything.
+- `holdout` must be newer than the training data of both models, or the comparison favours the one
+  that has seen it.
