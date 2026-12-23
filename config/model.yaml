@@ -2,12 +2,28 @@
 seed: 42
 # MLflow experiment that groups all training runs.
 experiment_name: fraud-scoring
+# Name in the MLflow model registry under which every trained version is stored.
+registered_model_name: fraud-scorer
 # Baseline on raw transaction columns. The values are fixed by hand, not tuned.
 baseline:
   num_boost_round: 200 # Number of trees; fixed, so val is never used to stop training
   learning_rate: 0.05 # Weight of each tree
   num_leaves: 31 # Upper limit of leaves per tree
   min_data_in_leaf: 100 # Fewest training rows in a leaf; higher values overfit less
+# Hyperparameter search of the training pipeline; every trial is scored on val.
+tuning:
+  n_trials: 30 # Parameter sets to try; --trials overrides it
+  max_boost_rounds: 2000 # Upper limit of trees per trial
+  early_stopping_rounds: 50 # Trees without a better val score before a trial stops
+  # LightGBM parameters to search. The first trial uses every start value, later ones stay between
+  # low and high. With log, small values are tried as often as large ones. Whole numbers in low and
+  # high give whole numbers.
+  search_space:
+    learning_rate: { start: 0.05, low: 0.01, high: 0.2, log: true } # Weight of each tree
+    num_leaves: { start: 31, low: 8, high: 128, log: true } # Upper limit of leaves per tree
+    min_data_in_leaf: { start: 100, low: 10, high: 500, log: true } # Fewest training rows in a leaf
+    feature_fraction: { start: 1.0, low: 0.5, high: 1.0, log: false } # Share of features per tree
+    lambda_l2: { start: 0.0, low: 0.0, high: 20.0, log: false } # Penalty on large leaf values
 # Business settings for choosing the decline and review thresholds of a model version.
 thresholds:
   fp_cost: 15 # Dollars lost per declined legitimate transaction; missed fraud costs its amount

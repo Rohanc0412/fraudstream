@@ -33,12 +33,18 @@ Purpose: map each concept to the file and function that implements it.
 | Leakage test | `tests/unit/features/test_batch_feature_builder.py` | `test_compute_feature_table_*` | Recomputes from prior rows only |
 | Store parity test | `tests/parity/test_state_stores.py` | `test_process_*` | 1,000 events, both stores |
 | Distance to merchant | `features/feature_engineering.py` | `compute_haversine_km` | Haversine formula |
+| Model inputs | `features/feature_engineering.py` | `select_model_inputs` | Fixed column order and category levels |
+| Training pipeline | `pipelines/training_pipeline.py` | `training_pipeline` | Prefect flow of seven tasks |
+| Hyperparameter search | `training/hyperparameter_tuning.py` | `tune` | Optuna; a child run per trial |
+| Early stopping | `training/hyperparameter_tuning.py` | `fit_with_early_stopping` | Stops on PR-AUC of `val` |
+| Model registration | `pipelines/training_pipeline.py` | `register` | Version and tags in one call |
 | Baseline training | `training/train_baseline.py` | `fit_baseline` | LightGBM, fixed settings and seed |
 | Run logging | `training/train_baseline.py` | `log_baseline_run` | Parameters, `val_pr_auc`, model |
 | Ranking metrics | `training/evaluation.py` | `pr_auc`, `recall_at_fpr` | From scikit-learn's curves |
 | Metrics per slice | `training/evaluation.py` | `evaluate` | Per category and 6-hour bucket, to `slices.json` |
 | Cost of a threshold | `training/thresholds.py` | `total_cost` | Missed fraud amounts plus false declines |
 | Threshold choice | `training/thresholds.py` | `choose_thresholds` | Lowest cost from 0.01 to 0.99 |
+| False decline rate | `training/thresholds.py` | `false_decline_rate` | Share of legitimate rows declined |
 | Offline MLflow store | `clients/mlflow.py` | `select_offline_experiment` | SQLite file, no server |
 | Evidently smoke test | `tests/unit/monitoring/test_init.py` | `test_data_drift_preset_*` | Drift report on the fixture |
 | Dataset download | `Makefile` | `data` | Kaggle CLI; folder renamed when complete |

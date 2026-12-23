@@ -91,6 +91,21 @@ def total_cost(
     return float(missed_dollars + fp_cost * false_declines)
 
 
+def false_decline_rate(y: npt.ArrayLike, p: npt.ArrayLike, thr: float) -> float:
+    """Compute the share of legitimate transactions that a decline threshold turns away.
+
+    Args:
+        y: Labels, 1 for fraud and 0 otherwise; at least one must be 0.
+        p: Fraud scores in the same order.
+        thr: Decline threshold.
+
+    Returns:
+        Declined legitimate transactions divided by all legitimate ones.
+    """
+    is_legitimate = np.asarray(y) == 0
+    return float((np.asarray(p)[is_legitimate] >= thr).mean())
+
+
 def choose_thresholds(
     y: npt.ArrayLike, amt: npt.ArrayLike, p: npt.ArrayLike, config: ThresholdConfig
 ) -> Thresholds:

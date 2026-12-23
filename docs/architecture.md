@@ -7,9 +7,8 @@ Purpose: explain the components, how data moves between them, and what is built 
 This is the target design. Ingestion, table validation, the time split, baseline training, the local
 services, client factories, settings, logging and the event-time clock exist today. The features
 from card history and the stores for card state exist too. The batch feature builder uses them to
-write the feature table, which no training stage reads yet. Baseline training validates and splits
-the ingested table, then logs a run to MLflow. It registers no model yet. The evaluation and threshold
-functions exist, but no pipeline calls them yet.
+write the feature table. The training pipeline reads that table and registers a model version, without
+an alias. Baseline training logs a run to MLflow for comparison and registers nothing.
 
 ```mermaid
 flowchart LR
@@ -29,6 +28,29 @@ flowchart LR
     training -->|promotion gate| registry
 ```
 
+## Training pipeline
+
+`make train` runs one Prefect flow. Every step is a Prefect task, and one MLflow run holds the results.
+
+```mermaid
+flowchart LR
+    validate --> build_features --> tune --> train_final --> evaluate --> choose_thresholds --> register
+```
+
+| Step | Reads | Result |
+| --- | --- | --- |
+| `validate` | `transactions.parquet` | Stops on invalid rows or an empty split |
+| `build_features` | `transactions.parquet` | Feature table, reused if the data is unchanged |
+| `tune` | `train`, `val` | Best parameters; one child run per trial |
+| `train_final` | `train` | The model |
+| `evaluate` | `holdout` | PR-AUC, recall at 1% FPR and `slices.json` |
+| `choose_thresholds` | `val` | Decline and review thresholds |
+| `register` | | New version of `fraud-scorer` with its tags |
+
+The version tags are `decline_threshold`, `review_threshold`, `pr_auc`, `recall_at_1pct_fpr` and
+`false_decline_rate`. The last three are measured on `holdout`. `slices.json` is an artifact of the
+MLflow run that the version's `run_id` names.
+
 ## Components
 
 | Component | Code | Status |
@@ -36,10 +58,12 @@ flowchart LR
 | Ingestion | `src/fraudstream/data/ingest.py` | Built |
 | Table validation | `src/fraudstream/data/schemas.py` | Built |
 | Time split | `src/fraudstream/data/time_split.py` | Built |
-| Feature logic | `src/fraudstream/features/feature_engineering.py` | Built; models use only the raw features |
+| Feature logic | `src/fraudstream/features/feature_engineering.py` | Built |
 | Card state stores | `src/fraudstream/features/state_store.py` | Built; only the batch builder uses one |
 | Batch feature builder | `src/fraudstream/features/batch_feature_builder.py` | Built; no model reads its table yet |
 | Baseline training | `src/fraudstream/training/train_baseline.py` | Built |
+| Hyperparameter search | `src/fraudstream/training/hyperparameter_tuning.py` | Built |
+| Training pipeline | `src/fraudstream/pipelines/training_pipeline.py` | Built |
 | Evaluation | `src/fraudstream/training/evaluation.py` | Built; the baseline uses only `pr_auc` |
 | Threshold choice | `src/fraudstream/training/thresholds.py` | Built; no pipeline calls it yet |
 | Client factories | `src/fraudstream/clients/` | Built |
@@ -76,4 +100,5 @@ the published ports, which are open on 127.0.0.1 only.
 | --- | --- | --- |
 | `transactions` | Kafka topic | Replayed card transactions, keyed by `card_id` |
 | `decisions` | Kafka topic | Scored decisions |
+| `fraud-scorer` | MLflow registered model | One version per training pipeline run |
 | `champion`, `challenger` | MLflow aliases | Live model and rollout candidate |

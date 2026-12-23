@@ -120,3 +120,29 @@ Four of the 14 categories have a PR-AUC below 0.4: `kids_pets`, `health_fitness`
 The threshold was chosen on the same data, so the dollar values are optimistic. It is low because an
 average fraud of $535 costs as much as 36 false declines. Evaluation takes 0.3 s and choosing the
 thresholds 0.01 s.
+
+## Training pipeline
+
+Measured on 2026-12-22 on the same machine, on Windows, with `transactions.parquet`, the `sparkov`
+profile, 30 trials and `OMP_NUM_THREADS=8`. Single run of `make train`, logged to the MLflow server.
+
+| Measurement | Baseline | Tuned model |
+| --- | --- | --- |
+| PR-AUC on `val` | 0.907 | 0.987 |
+| PR-AUC on `holdout` | 0.903 | 0.982 |
+| PR-AUC on `holdout`, test fixture with 3 trials | 0.819 | 0.985 |
+
+Most of the gain comes from the card-history features: the first trial uses the baseline's tree
+settings and already reaches 0.982 on `val`. The other 29 trials add 0.005.
+
+| Tuned model on `holdout` | Value |
+| --- | --- |
+| Recall at 1% FPR | 0.994 |
+| Decline threshold, chosen on `val` | 0.07 |
+| Review threshold | 0.035 |
+| False decline rate at the decline threshold | 0.13% |
+| Weakest part of the day, 12-18 UTC (62 fraud rows) | PR-AUC 0.862 |
+| Weakest category, `food_dining` (27 fraud rows) | PR-AUC 0.870 |
+
+The run took 11 min 45 s, with the test suite running next to it for part of that time. The best
+trial has 1,406 trees. `make train-smoke` takes 25 s, most of it to start Prefect.

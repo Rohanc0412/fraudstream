@@ -9,6 +9,7 @@ from fraudstream.exceptions import ConfigurationError, DataValidationError
 from fraudstream.training.thresholds import (
     ThresholdConfig,
     choose_thresholds,
+    false_decline_rate,
     load_threshold_config,
     total_cost,
 )
@@ -44,6 +45,12 @@ def test_total_cost_matches_rows_by_position_not_index() -> None:
     amounts = pd.Series(AMOUNTS, index=range(100, 107))
 
     assert total_cost(pd.Series(LABELS), amounts, pd.Series(SCORES), 0.40, fp_cost=15) == 20
+
+
+@pytest.mark.unit
+def test_false_decline_rate_counts_legitimate_rows_at_or_above_threshold() -> None:
+    # Four legitimate rows; 0.39 and 0.70 reach the threshold.
+    assert false_decline_rate(LABELS, SCORES, 0.39) == 2 / 4
 
 
 @pytest.mark.unit

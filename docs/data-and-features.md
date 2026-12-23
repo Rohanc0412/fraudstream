@@ -108,8 +108,8 @@ card history. The baseline uses only these.
 ### Card history
 
 `compute_features(txn, state)` computes the features of one transaction from the card's earlier ones.
-The [feature table](#feature-table) holds them, but no model uses them yet. `FEATURE_NAMES`
-lists the output in this order:
+The [feature table](#feature-table) holds them, and the training pipeline trains on them.
+`FEATURE_NAMES` lists the output in this order:
 
 | Feature | Meaning | Without history |
 | --- | --- | --- |

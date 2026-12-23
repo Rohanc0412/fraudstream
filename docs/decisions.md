@@ -661,3 +661,38 @@ counts as above it.
 - The scorer must also decline at a score equal to the threshold.
 - The dollars are measured on the data the threshold was chosen on, so they are optimistic. Use
   `holdout` for a fair estimate.
+
+## ADR-0027: Training pipeline that fits on train and tests on holdout
+
+### Context
+
+Tuning, thresholds and the final test each need rows the model has not learned from. The scorer needs
+every model version to carry its own thresholds.
+
+### Decision
+
+One Prefect flow runs all steps. Optuna's TPE sampler tries 30 parameter sets, starting with the
+baseline's values. Each trial fits on `train` and stops when PR-AUC on `val` no longer improves.
+The final model uses the best parameters and number of trees, again on `train` only. The thresholds
+come from `val`, and the metric tags come from `holdout`. `false_decline_rate` is the share of legitimate
+transactions that the decline threshold turns away.
+
+Version and tags are created in one call. The version gets no alias; the promotion gate sets those.
+The feature cache of ADR-0024 is the only cache, so Prefect's own is off.
+
+### Alternatives considered
+
+- Final fit on `train` and `val`: uses newer data, but the thresholds would then be chosen on rows the
+  model has learned, or belong to a different model.
+- Thresholds from `holdout`: `false_decline_rate` would then be optimistic.
+- Cross-validation over time: steadier scores, but several times the training time.
+- Keeping the best trial's model: saves one fit, but every trial's model must be held or stored.
+- Prefect's task cache: needs a hash of every table passed between tasks.
+
+### Consequences
+
+- The model has not seen the three months of `val`, so it is older than it could be.
+- `val` picks the parameters, the number of trees and the thresholds, so its scores are optimistic.
+- Comparing many versions on the same `holdout` slowly makes that score optimistic too.
+- A test checks that the final model gives the same `val` score as the best trial.
+- `--offline` needs neither the MLflow nor the Prefect server.
