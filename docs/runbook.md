@@ -29,6 +29,7 @@ Run `make help` for the full list.
 | `make train-smoke` | The same on the test fixture with 3 trials, logged to `mlruns/`, without services |
 | `make down` | Stop the local services and keep their data |
 | `make verify-stack` | Run every check that needs running services |
+| `make verify-t17` | Compare the scorer's features with the batch builder's |
 | `uv run pytest -q -m integration` | Run the tests that need `make up`; plain `pytest` leaves them out |
 | `docker compose logs <service>` | Read the logs of one service |
 | `docker compose build mlflow` | Rebuild the MLflow image after `uv.lock` changes |
@@ -181,6 +182,8 @@ The services listen on 127.0.0.1 only.
 | Features ignore a change to the feature code | The cached table is reused | Delete `data/processed/features` |
 | `FileNotFoundError` for `transactions.parquet` | Data not ingested | Run the ingest command |
 | Cards lose their history in Redis | No update for 8 days, also while Redis is stopped | Replay from the start |
+| `make verify-t17` lists mismatches | The scorer and the batch builder differ | Fix the listed feature |
+| `no empty Redis database among` | Databases 1 to 14 all have keys | Empty one that is not needed |
 | Fixture test fails | The CSV and its generator differ | Regenerate the fixture |
 | Hygiene check: outside the layout | The file has no place in the AGENTS.md tree | Move it |
 
