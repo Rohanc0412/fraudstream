@@ -171,3 +171,14 @@ One comparison takes 1.3 s for the 229,040 rows.
 A full `make train` on the same day, with 30 trials, unchanged data and `OMP_NUM_THREADS=8`, took about
 11 min 40 s. It gave the same `holdout` PR-AUC as version 1 (0.9823561080728815). Version 1 became the
 first champion, and the new version 2 was rejected with `pr_auc`.
+
+## Transaction replay
+
+Measured on 2026-12-23 on the same machine, on Windows. Single run with July 2020 of the real data at
+`--speed max`, sent to a temporary topic with 6 partitions.
+
+| Measurement | Value |
+| --- | --- |
+| Transactions | 85,848 |
+| Store the labels in Postgres | 2.6 s |
+| Send the events and wait for every delivery | 1.9 s (about 44,500 per second) |

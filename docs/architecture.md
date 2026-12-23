@@ -7,9 +7,10 @@ Purpose: explain the components, how data moves between them, and what is built 
 This is the target design. Ingestion, table validation, the time split, baseline training, the local
 services, client factories, settings, logging and the event-time clock exist today. The features
 from card history and the stores for card state exist too. The batch feature builder uses them to
-write the feature table. The training pipeline reads that table, registers a model version and makes
-it the champion if it passes the promotion gate. Baseline training logs a run to MLflow for
-comparison and registers nothing.
+write the feature table. The transaction replayer sends the `replay` split to Kafka and stores its
+labels in Postgres; nothing reads either of them yet. The training pipeline reads that table,
+registers a model version and makes it the champion if it passes the promotion gate. Baseline
+training logs a run to MLflow for comparison and registers nothing.
 
 ```mermaid
 flowchart LR
@@ -20,6 +21,7 @@ flowchart LR
     split -->|train, val, holdout| training
     split -->|replay| replayer
     replayer[Transaction replayer] -->|transactions, keyed by card_id| scorer[Scoring consumer]
+    replayer -->|labels| postgres
     scorer <-->|card state, canary_pct| redis[(Redis)]
     registry[MLflow registry] -->|champion, challenger| scorer
     scorer -->|decision rows| postgres[(Postgres)]
@@ -85,7 +87,12 @@ is the new version itself, the result is `bootstrap` and nothing is compared.
 | Promotion gate | `src/fraudstream/training/promotion_gate.py` | Built |
 | Model aliases | `src/fraudstream/registry/model_aliases.py` | Built; no stage sets `challenger` yet |
 | Model loading | `src/fraudstream/registry/model_loader.py` | Built; only the gate uses it |
+| Event models | `src/fraudstream/data/event_models.py` | Built; `TransactionEvent` only |
+| Topics | `src/fraudstream/streaming/topics.py` | Built |
+| Transaction replayer | `src/fraudstream/streaming/transaction_replayer.py` | Built |
+| Metrics | `src/fraudstream/monitoring/metrics.py` | Only the wall-clock read for latency |
 | Client factories | `src/fraudstream/clients/` | Built |
+| Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
 | Local services | `docker-compose.yml` | Built |
 | Event-time clock | `src/fraudstream/sim_clock.py` | Built |
 | Settings | `src/fraudstream/settings.py` | Built |
@@ -117,7 +124,35 @@ the published ports, which are open on 127.0.0.1 only.
 
 | Name | Kind | Use |
 | --- | --- | --- |
-| `transactions` | Kafka topic | Replayed card transactions, keyed by `card_id` |
-| `decisions` | Kafka topic | Scored decisions |
+| `transactions` | Kafka topic, 6 partitions | Replayed card transactions, keyed by `card_id` |
+| `decisions` | Kafka topic, 6 partitions | Scored decisions; nothing writes them yet |
+| `transactions.dlq` | Kafka topic, 1 partition | Messages that fail validation; nothing writes them yet |
+| `labels` | Postgres table | Fraud label of each replayed transaction |
+| `schema_migrations` | Postgres table | Names of the migrations that have run |
 | `fraud-scorer` | MLflow registered model | One version per training pipeline run |
 | `champion`, `challenger` | MLflow aliases | Live model and rollout candidate |
+
+## Transaction messages
+
+A message on `transactions` is a `TransactionEvent` as JSON. It has every column that ingestion
+writes, except `is_fraud`. `ts` is the event time in UTC. A message with an unknown field, such as
+`is_fraud`, or a `card_id` that is not a 64-character hash is invalid.
+
+| Part | Value |
+| --- | --- |
+| Key | `card_id`, so all events of a card are in one partition, in `ts` order |
+| Value | `TransactionEvent` as JSON |
+| Header `sent_at` | Wall-clock time of sending in nanoseconds, as text; for latency only |
+
+## Labels table
+
+| Column | Meaning |
+| --- | --- |
+| `trans_num` | Primary key |
+| `is_fraud` | True for fraud |
+| `ts` | Event time of the transaction |
+| `available_at` | `ts` plus `labels.delay_days` from `config/monitoring.yaml` |
+| `source` | `chargeback` |
+
+The replayer writes the labels before it sends the transactions. A reader must therefore compare
+`available_at` with the event-time clock and skip labels that are not available yet.

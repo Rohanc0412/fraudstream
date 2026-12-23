@@ -732,3 +732,68 @@ by its number and does not set `challenger`.
 - The first champion is not compared with anything.
 - `holdout` must be newer than the training data of both models, or the comparison favours the one
   that has seen it.
+
+## ADR-0029: Replayer that sends events without labels and stores the labels first
+
+### Context
+
+The stream must look like live traffic, where nobody knows yet which transactions are fraud. Later
+stages still need the labels, but only after a realistic delay. A replay can also be stopped and
+started again.
+
+### Decision
+
+The replayer builds each message from `TransactionEvent`, which has no `is_fraud` field and rejects
+unknown ones. The labels of the whole selection go to Postgres in one transaction before the first
+message is sent. `available_at` is `ts` plus 30 days, so readers must compare it with event time.
+Labels that exist are kept.
+
+Before anything is written, the replayer checks that the topic exists with the right number of
+partitions. Pauses between events are the gaps in event time divided by `--speed`. The header
+`sent_at` is the only wall-clock value.
+
+### Alternatives considered
+
+- Writing each label when it becomes available: realistic, but needs a second process that follows
+  event time.
+- Writing labels after sending: a crash in between leaves transactions on the stream without labels.
+- Event time as the Kafka message timestamp: Kafka deletes old messages by that timestamp, so
+  events from 2020 could be deleted soon after they arrive.
+- Letting the broker create the topic: it would get one partition.
+
+### Consequences
+
+- A reader that ignores `available_at` sees labels from the future.
+- Replaying the same days sends them again, so the scoring consumer must drop repeats.
+- A changed `delay_days` does not affect labels that exist.
+- The messages carry every ingested column, including the birth date, job and city of the card holder.
+
+## ADR-0030: Topics created with rpk, tables with numbered SQL files
+
+### Context
+
+The topics and tables must be the same on every machine, and creating them twice must be harmless.
+The host has neither rpk nor psql installed.
+
+### Decision
+
+`streaming/topics.py` holds every topic name and partition count. `make topics` runs rpk in the
+Redpanda container with `--if-not-exists`, then fails if a topic has another number of partitions.
+
+`make migrate` runs the files in `migrations/` that are not listed in the table `schema_migrations`,
+in one database transaction and under a lock. The code is in `clients/postgres.py`.
+
+### Alternatives considered
+
+- Alembic or another migration tool: adds a dependency for a few SQL files.
+- SQL files in the init folder of the Postgres image: they run only when the volume is empty.
+- Topic names in the Makefile: a second home that could differ from the code.
+- Adding partitions to a topic that has too few: moves cards to other partitions, which breaks the
+  order of their events.
+
+### Consequences
+
+- There are no down migrations; a mistake is corrected with a new file.
+- An applied file must not be edited, and nothing checks that.
+- Statements that cannot run in a transaction, such as `CREATE INDEX CONCURRENTLY`, do not work.
+- `make topics` works only with the Compose stack.
