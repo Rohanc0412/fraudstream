@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 from fakeredis import FakeRedis
+from redis.client import Pipeline
 
 from fraudstream.features.feature_engineering import CardState
 from fraudstream.features.state_store import InMemoryStore, RedisStore, StateStore, process
@@ -88,3 +89,31 @@ def test_process_invalid_event_stores_nothing() -> None:
         process({key: value for key, value in EVENT.items() if key != "lat"}, store)
 
     store.put.assert_not_called()
+
+
+@pytest.mark.unit
+def test_put_processed_stores_state_and_marks_transaction_for_14_days(
+    redis_client: FakeRedis,
+) -> None:
+    store = RedisStore(redis_client)
+
+    store.put_processed("a", STATE, "t1")
+
+    assert store.get("a") == STATE
+    assert store.is_processed("t1")
+    assert not store.is_processed("t2")
+    assert redis_client.ttl("card:a") == EIGHT_DAYS
+    assert redis_client.ttl("processed:t1") == 1_209_600
+
+
+@pytest.mark.unit
+def test_put_processed_failing_transaction_changes_nothing(
+    redis_client: FakeRedis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = RedisStore(redis_client)
+    monkeypatch.setattr(Pipeline, "execute", Mock(side_effect=ConnectionError))
+
+    with pytest.raises(ConnectionError):
+        store.put_processed("a", STATE, "t1")
+
+    assert redis_client.keys() == []

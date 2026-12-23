@@ -26,3 +26,7 @@ class ModelRegistryError(FraudStreamError):
 
 class EventDeliveryError(FraudStreamError):
     """Raised when Kafka does not accept a message."""
+
+
+class MessageTooLargeError(EventDeliveryError):
+    """Raised when a message is larger than Kafka allows, so sending it again cannot work."""

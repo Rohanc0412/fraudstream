@@ -22,6 +22,19 @@ Purpose: map each concept to the file and function that implements it.
 | Topic creation | `streaming/topics.py` | `create_topics` | rpk in the container; checks partitions |
 | Replay in event time | `streaming/transaction_replayer.py` | `publish_events` | Divides gaps between events by the speed |
 | Delayed labels | `streaming/transaction_replayer.py` | `write_labels` | `available_at` is `ts` plus 30 days |
+| Decision message and row | `data/event_models.py` | `DecisionEvent` | One shape for the topic and the table |
+| Order of steps per event | `streaming/scoring_consumer.py` | `ScoringConsumer.process_message` | Commits the offset last |
+| Decision written once | `streaming/scoring_consumer.py` | `write_decision` | `ON CONFLICT DO NOTHING`; returns the stored row |
+| State and dedupe key together | `features/state_store.py` | `RedisStore.put_processed` | One Redis `MULTI`/`EXEC` |
+| Dead letters | `streaming/scoring_consumer.py` | `describe_problems` | Reason without the event's values |
+| Oversized dead letters | `streaming/scoring_consumer.py` | `publish` | `MessageTooLargeError` leads to a shortened copy |
+| Canary routing | `serving/model_router.py` | `pick_model` | SHA-256 of `trans_num` modulo 100 |
+| Approve, review or decline | `serving/model_router.py` | `decide` | Thresholds of the model that scored |
+| Model hot swap | `registry/model_loader.py` | `LiveModelWatcher` | Polls aliases in a thread, swaps both at once |
+| Scorer metrics | `monitoring/metrics.py` | `serve_scorer_metrics` | Prometheus client over HTTP |
+| Crash at every step | `tests/unit/streaming/test_scoring_consumer.py` | `test_run_crash_*` | Stops before and after each write |
+| Killed container | `tests/integration/test_scoring_consumer.py` | `test_killed_scorer_*` | `docker kill` during a replay |
+| Scorer image | `deploy/docker/scorer.Dockerfile` | `build` stage | Only the packages the scorer imports |
 | Send time for latency | `monitoring/metrics.py` | `read_wall_clock_ns` | The one wall-clock read |
 | Replay test | `tests/integration/test_transaction_replayer.py` | `test_main_*` | Own topic and schema on the real services |
 | Ingestion | `data/ingest.py` | `ingest` | CSV files to one sorted Parquet file |
@@ -50,7 +63,7 @@ Purpose: map each concept to the file and function that implements it.
 | Promotion after a pass | `pipelines/training_pipeline.py` | `gate_and_promote` | Logs reasons as run tags |
 | Champion and challenger | `registry/model_aliases.py` | `ModelAliases` | Moves MLflow aliases |
 | First champion | `registry/model_aliases.py` | `ModelAliases.bootstrap` | Lowest version number |
-| Model with its threshold | `registry/model_loader.py` | `load_alias` | Finds the version, then loads both |
+| Model with its thresholds | `registry/model_loader.py` | `load_alias` | Finds the version, then loads all |
 | Fraud scores | `registry/model_loader.py` | `score` | LightGBM on `select_model_inputs` |
 | Baseline training | `training/train_baseline.py` | `fit_baseline` | LightGBM, fixed settings and seed |
 | Run logging | `training/train_baseline.py` | `log_baseline_run` | Parameters, `val_pr_auc`, model |

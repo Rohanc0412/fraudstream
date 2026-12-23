@@ -5,7 +5,11 @@ from pathlib import Path
 import mlflow
 import pytest
 
-from fraudstream.clients.mlflow import create_mlflow_client, select_offline_experiment
+from fraudstream.clients.mlflow import (
+    create_mlflow_client,
+    select_offline_experiment,
+    select_server,
+)
 from fraudstream.settings import Settings
 
 
@@ -35,3 +39,12 @@ def test_select_offline_experiment_existing_name_returns_same_id(tmp_path: Path)
     first_id = select_offline_experiment("trials", tmp_path)
 
     assert select_offline_experiment("trials", tmp_path) == first_id
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("restored_mlflow_store")
+def test_select_server_points_process_and_client_at_configured_server(settings: Settings) -> None:
+    client = select_server(settings)
+
+    assert client.tracking_uri == mlflow.get_tracking_uri() == "http://localhost:5000"
+    assert mlflow.get_registry_uri() == "http://localhost:5000"

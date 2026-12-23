@@ -797,3 +797,99 @@ in one database transaction and under a lock. The code is in `clients/postgres.p
 - An applied file must not be edited, and nothing checks that.
 - Statements that cannot run in a transaction, such as `CREATE INDEX CONCURRENTLY`, do not work.
 - `make topics` works only with the Compose stack.
+
+## ADR-0031: Commit last, with every earlier step safe to repeat
+
+### Context
+
+One event changes four systems: Postgres, the `decisions` topic, Redis and the Kafka offset. No
+transaction covers them all, and the process can die between any two. An event must not get lost,
+and it must not count twice in the state of its card.
+
+### Decision
+
+The scorer writes in a fixed order and commits the offset last. A crash therefore always leads to a
+retry of the same event, and each write is safe to repeat:
+
+| Crash after | State of the systems | What the retry does |
+| --- | --- | --- |
+| Nothing written | Unchanged | Everything |
+| Decision row | Row exists, card state is old | Same features; the insert does nothing; the rest runs |
+| Decision message | As above, and the message is sent | Sends the message again; the rest runs |
+| Redis transaction | Everything is written | Finds `processed:{trans_num}`, only commits |
+
+The card state and `processed:{trans_num}` change in one `MULTI`/`EXEC`. If they were separate, a
+crash between them would count the event twice or not at all. They come after the decision: the
+other way round, a crash would mark an event as processed that has no decision.
+
+If the row exists, the scorer sends the stored decision, not the new one. The model may have changed
+in between, and the topic must agree with the table.
+
+The scorer waits for Kafka to accept each message, and any error ends the process. Docker restarts
+it. Only an invalid event is not an error: it goes to `transactions.dlq` and its offset is
+committed.
+
+An invalid message can fit on `transactions` but not on the DLQ, because the `error` header makes it
+larger, or because its sender compressed it. The scorer then sends the first 10,000 bytes and the
+position of the original.
+
+### Alternatives considered
+
+- Raising Kafka's size limits for the DLQ: only moves the limit, as compressed messages have no fixed
+  size.
+- Auto-commit: can commit an event that was never scored.
+- The state first, then the decision: a crash in between loses the decision.
+- Kafka transactions: do not cover Postgres or Redis.
+- Card state in Postgres, in the same transaction as the decision: one atomic write, but slower reads
+  for every event.
+- Committing in batches: faster, but repeats more events after a crash.
+
+### Consequences
+
+- The table has each transaction once. The topics `decisions` and `transactions.dlq` can repeat a
+  message after a crash, so their readers must accept repeats.
+- Each event waits for Postgres and twice for Kafka, which limits one scorer to about 145 events per
+  second. More scorers can share the 6 partitions.
+- A transaction repeated after more than 14 days of real time counts in the card state again. Its
+  decision row stays as it was.
+- If a scorer hangs for over 5 minutes, Kafka gives its partitions to another one. When it wakes
+  up, it can overwrite one card state with an older one. This needs two scorers.
+- This covers a crash of the scorer, not of Redis. Redis writes its file to disk once per second, so
+  if Redis or the machine dies, card states can lack the last second of committed events.
+  `--appendfsync always` would close the gap, at the cost of a disk write per event.
+- The rest of an oversized invalid message exists only on `transactions`, until Kafka deletes it there.
+- With a backlog, Kafka delivers one partition after another. Each card stays in order, but the clock
+  can run far ahead of events that wait in other partitions.
+- An event that Redis or Postgres cannot store would stop the scorer on every retry, so
+  `TransactionEvent` limits `trans_num` and rejects times that have no UTC equivalent.
+
+## ADR-0032: Aliases polled in a thread, scorer started on request
+
+### Context
+
+A promotion or rollback must reach the running scorer without a restart. MLflow can be slow or away,
+and its client then retries for minutes. The scorer also needs a champion, which does not exist on a
+new machine until `make train` has used the services from `make up`.
+
+### Decision
+
+A background thread reads both aliases every 30 s and loads versions that are not in memory. It
+replaces champion and challenger together, and each event reads the pair once. A failed look is
+logged and the current models stay. A challenger that cannot be loaded counts as absent. A champion
+without its threshold tags stops the scorer at startup and is ignored later.
+
+The scorer is in a Compose profile, so only `make scorer` starts it. Its image installs its own
+dependency group from `uv.lock`, without the training and pipeline packages.
+
+### Alternatives considered
+
+- Polling between two events: simpler, but scoring stops while MLflow is slow or a model downloads.
+- MLflow webhooks: faster, but the scorer would need an HTTP endpoint and would miss lost calls.
+- The scorer in `make up`: fails on a new machine, because there is no champion.
+
+### Consequences
+
+- A rollback through the alias takes up to 30 s plus the download. Setting `canary_pct` to 0 stops the
+  challenger at the next event.
+- Changed threshold tags of a loaded version are ignored until a restart.
+- The dependency group repeats version limits from the project; `uv.lock` keeps the versions equal.

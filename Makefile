@@ -13,10 +13,10 @@ KAGGLE := uv run kaggle
 
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
-	train train-smoke topics migrate \
+	train train-smoke topics migrate scorer \
 	verify verify-stack verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
-	verify-t14
+	verify-t14 verify-t15
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -64,13 +64,16 @@ up: ## Start the local services and wait until all are healthy
 	docker compose up -d --wait
 
 down: ## Stop the local services and keep their data
-	docker compose down
+	docker compose --profile scorer down
 
 topics: ## Create the Kafka topics that do not exist yet (needs make up)
 	uv run python -m fraudstream.streaming.topics
 
 migrate: ## Apply the database migrations that have not run yet (needs make up)
 	uv run python -m fraudstream.clients.postgres
+
+scorer: ## Start the scoring consumer (needs make up, topics, migrate and a champion from make train)
+	docker compose up -d --build --wait scorer
 
 data: data/raw data/baf ## Download the Kaggle datasets, skipping folders that exist
 
@@ -104,7 +107,7 @@ train-smoke: ## Run the training pipeline on the test fixture with 3 trials, wit
 
 verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 ## Run every check that needs no running services
 
-verify-stack: verify-t02 verify-t09-stack verify-t14 ## Run every check that needs running services
+verify-stack: verify-t02 verify-t09-stack verify-t14 verify-t15 ## Run every check that needs running services
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -158,4 +161,11 @@ verify-t14: ## Verify the topics, the migrations and a one-day replay of the fix
 	$(MAKE) --no-print-directory topics
 	$(MAKE) --no-print-directory migrate
 	uv run pytest -q tests/unit/data/test_event_models.py tests/unit/streaming
-	uv run pytest -q -m integration tests/integration
+	uv run pytest -q -m integration tests/integration/test_postgres_migrations.py \
+		tests/integration/test_transaction_replayer.py
+
+verify-t15: ## Verify the scoring consumer: a one-day replay, duplicates, a crash and the DLQ (needs make up)
+	uv run pytest -q tests/unit/streaming/test_scoring_consumer.py \
+		tests/unit/serving/test_model_router.py tests/unit/registry/test_model_loader.py
+	docker compose build scorer
+	uv run pytest -q -m integration tests/integration/test_scoring_consumer.py

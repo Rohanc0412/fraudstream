@@ -36,7 +36,7 @@ def train_model(train: pd.DataFrame, val: pd.DataFrame) -> LoadedModel:
     thresholds = choose_thresholds(
         val["is_fraud"], val["amt"], score(booster, val), load_threshold_config()
     )
-    return LoadedModel("0", booster, thresholds.decline_threshold)
+    return LoadedModel("0", booster, thresholds.decline_threshold, thresholds.review_threshold)
 
 
 @pytest.fixture(scope="module")
@@ -103,7 +103,10 @@ def test_gate_and_promote_moves_champion_only_after_pass(
     with mlflow.start_run() as run:
         for key in (champion, challenger):
             model = models[key]
-            tags = {"decline_threshold": str(model.decline_threshold)}
+            tags = {
+                "decline_threshold": str(model.decline_threshold),
+                "review_threshold": str(model.review_threshold),
+            }
             version = pipeline.register.fn(model.booster, name, tags)
             pipeline.gate_and_promote.fn(offline_client, name, version, splits["holdout"])
 
@@ -138,7 +141,7 @@ def gate_scores(
     """Run the gate on given scores, because exact metrics are hard to get from real models."""
     monkeypatch.setattr(promotion_gate, "score", lambda scores, _: scores)
     old, new = (
-        LoadedModel("0", scores, threshold)
+        LoadedModel("0", scores, threshold, threshold)
         for scores, threshold in zip((champion, challenger), thresholds, strict=True)
     )
     return gate(old, new, rows)[1]
@@ -188,7 +191,7 @@ def test_gate_scores_both_models_on_same_rows(
     fake_score = Mock(return_value=rows["is_fraud"].to_numpy(dtype=float))
     monkeypatch.setattr(promotion_gate, "score", fake_score)
 
-    gate(LoadedModel("1", "old", 0.5), LoadedModel("2", "new", 0.5), rows)
+    gate(LoadedModel("1", "old", 0.5, 0.5), LoadedModel("2", "new", 0.5, 0.5), rows)
 
     assert [call.args[0] for call in fake_score.call_args_list] == ["old", "new"]
     assert all(call.args[1] is rows for call in fake_score.call_args_list)

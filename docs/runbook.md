@@ -21,6 +21,8 @@ Run `make help` for the full list.
 | `make topics` | Create the Kafka topics that do not exist yet |
 | `make migrate` | Apply the database migrations that have not run yet |
 | `uv run python -m fraudstream.streaming.transaction_replayer` | Replay the `replay` split to Kafka |
+| `make scorer` | Build and start the scoring consumer in a container |
+| `docker compose stop scorer` | Stop the scoring consumer; it continues where it stopped |
 | `make train-baseline` | Train the baseline and log it to the MLflow server |
 | `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
 | `make train` | Tune, train, register and gate a model; `--trials` sets the number of trials |
@@ -30,7 +32,7 @@ Run `make help` for the full list.
 | `uv run pytest -q -m integration` | Run the tests that need `make up`; plain `pytest` leaves them out |
 | `docker compose logs <service>` | Read the logs of one service |
 | `docker compose build mlflow` | Rebuild the MLflow image after `uv.lock` changes |
-| `docker compose down --volumes` | Stop the services and delete all their data |
+| `docker compose --profile scorer down --volumes` | Stop the services and delete all their data |
 | `make docs-check` | Build the docs and check style and links |
 | `make docs-serve` | Preview the docs with live reload |
 
@@ -66,6 +68,20 @@ For example, `--start 2020-07-01 --end 2020-07-02 --speed 600` replays one day i
 run sends its transactions again, and consumers drop repeats by `trans_num`. Labels that exist stay
 unchanged, so a new `delay_days` applies only to new labels. To replay with it from the start, first
 empty the table with `TRUNCATE labels`.
+
+The scorer needs `make up`, `make topics`, `make migrate` and a champion from `make train`. Start it
+before or after a replay; it begins with the oldest message that its group `fraudstream-scorer` has
+not committed. `make down` stops it together with the other services.
+
+To send part of the traffic to the challenger, set `canary_pct`, here to 10%. It applies to the next
+event: `docker compose exec redis redis-cli set canary_pct 10`.
+
+To read why messages were rejected, run `docker compose exec redpanda rpk topic consume
+transactions.dlq --offset start:end`. The header `error` has the reason. After a crash without a
+clean stop, scoring pauses for up to 45 s, until Kafka gives up on the dead group member.
+
+A dead letter with the header `source_offset` is shortened. To read the whole message, run
+`docker compose exec redpanda rpk topic consume transactions -p <partition> -o <offset> -n 1`.
 
 To change the database schema, add the next numbered file to `migrations/` and run `make migrate`.
 Never edit a file that has been applied, because it does not run again.
@@ -105,6 +121,7 @@ The services listen on 127.0.0.1 only.
 | 5432 | Postgres |
 | 6379 | Redis |
 | 8000 | `make docs-serve` |
+| 8001 | Scorer metrics, inside the Compose network only |
 | 9090 | Prometheus |
 | 9092 | Redpanda (Kafka API) |
 
@@ -138,11 +155,16 @@ The services listen on 127.0.0.1 only.
 | `ConfigurationError` naming `promotion_gate` | Negative limit | Fix `config/model.yaml` |
 | New version rejected with `pr_auc` on unchanged data | It equals the champion | None needed (ADR-0028) |
 | `ModelRegistryError`: no `decline_threshold` | Version not from the pipeline | Run `make train` |
+| `ModelRegistryError`: no `review_threshold` | Version not from the pipeline | Run `make train` |
+| `make scorer` fails, log says `has no champion` | No model is registered | Run `make train` |
+| `ConfigurationError` naming `canary_pct` | Not a whole number from 0 to 100 | Set it again in Redis |
+| Scorer logs `cannot refresh models` | MLflow is away, or the champion is broken | Fix it; old models score on |
+| Scorer logs `cannot load challenger` | A tag or the model file is missing | Move the alias; the champion scores |
 | Prefect cannot connect to port 4200 | Prefect is not running | Run `make up`, or add `--offline` |
 | `null` metrics in `slices.json` | The slice has one class only | None needed (ADR-0025) |
 | `ConfigurationError`: topic has 0 partitions | The topic does not exist | Run `make topics` |
 | `ConfigurationError`: topic has another number of partitions | Created by hand or by a client | See below |
-| `UndefinedTable`: `labels` | The migrations have not run | Run `make migrate` |
+| `UndefinedTable`: `labels` or `decisions` | The migrations have not run | Run `make migrate` |
 | `KafkaException` with `_TRANSPORT` | Redpanda is not running | Run `make up` |
 | `EventDeliveryError` | The broker stopped during a replay | Run `make up`, then replay again |
 | `the split has no transactions from` | `--start` and `--end` miss the split | Choose days inside it |
@@ -154,7 +176,8 @@ The services listen on 127.0.0.1 only.
 | Hygiene check: outside the layout | The file has no place in the AGENTS.md tree | Move it |
 
 Postgres reads its user, password and init script only when its volume is empty. To apply a change,
-run `docker compose down --volumes` and then `make up`. This deletes the data of every service.
+run `docker compose --profile scorer down --volumes` and then `make up`. This deletes the data of
+every service.
 
 `make topics` never changes a topic that exists. To give one the right number of partitions, run
 `docker compose exec redpanda rpk topic delete <topic>` and then `make topics`. This deletes its

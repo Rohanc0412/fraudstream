@@ -11,11 +11,14 @@ import subprocess
 from collections.abc import Sequence
 from typing import NamedTuple
 
+from confluent_kafka import Producer
+
 from fraudstream.exceptions import ConfigurationError
 from fraudstream.logging_config import get_logger
 
 RPK_COMMAND = ("docker", "compose", "exec", "-T", "redpanda", "rpk")
 RPK_TIMEOUT_SECONDS = 30
+METADATA_TIMEOUT_SECONDS = 10
 
 
 class Topic(NamedTuple):
@@ -35,6 +38,10 @@ TRANSACTIONS = Topic("transactions", partitions=6)
 DECISIONS = Topic("decisions", partitions=6)
 # Messages that fail validation. They are rare, and their order across cards does not matter.
 TRANSACTIONS_DLQ = Topic("transactions.dlq", partitions=1)
+# Header of a transaction: wall-clock time of sending in nanoseconds, for latency only.
+SENT_AT_HEADER = "sent_at"
+# Header of a dead letter: why the message was rejected.
+ERROR_HEADER = "error"
 TOPICS = (TRANSACTIONS, DECISIONS, TRANSACTIONS_DLQ)
 
 
@@ -94,6 +101,24 @@ def check_partition_count(topic: Topic, actual: int) -> None:
             f"topic {topic.name} has {actual} partitions instead of {topic.partitions}; "
             "if it has 0, run make topics, otherwise delete it first"
         )
+
+
+def check_topic(producer: Producer, topic: Topic) -> None:
+    """Stop before a topic is used if it is not set up.
+
+    Without this check, the broker would create a missing topic itself, with a single partition.
+
+    Args:
+        producer: Client for the broker.
+        topic: Topic to look up.
+
+    Raises:
+        ConfigurationError: If the topic is missing or has another number of partitions.
+        confluent_kafka.KafkaException: If the broker cannot be reached.
+    """
+    # Lists every topic, because asking for a missing one by name would create it.
+    found = producer.list_topics(timeout=METADATA_TIMEOUT_SECONDS).topics.get(topic.name)
+    check_partition_count(topic, 0 if found is None else len(found.partitions))
 
 
 def main() -> None:

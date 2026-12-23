@@ -41,6 +41,7 @@ from fraudstream.logging_config import get_logger
 from fraudstream.registry.model_aliases import CHAMPION, ModelAliases
 from fraudstream.registry.model_loader import (
     DECLINE_THRESHOLD_TAG,
+    REVIEW_THRESHOLD_TAG,
     load_alias,
     load_version,
     score,
@@ -285,7 +286,7 @@ def training_pipeline(
 
         tags = {
             DECLINE_THRESHOLD_TAG: thresholds.decline_threshold,
-            "review_threshold": thresholds.review_threshold,
+            REVIEW_THRESHOLD_TAG: thresholds.review_threshold,
             **metrics,
         }
         version = register(

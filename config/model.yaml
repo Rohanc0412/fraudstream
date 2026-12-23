@@ -4,6 +4,8 @@ seed: 42
 experiment_name: fraud-scoring
 # Name in the MLflow model registry under which every trained version is stored.
 registered_model_name: fraud-scorer
+# Seconds of real time between two looks of the scorer at the aliases champion and challenger.
+alias_poll_seconds: 30
 # Baseline on raw transaction columns. The values are fixed by hand, not tuned.
 baseline:
   num_boost_round: 200 # Number of trees; fixed, so val is never used to stop training

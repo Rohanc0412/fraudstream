@@ -55,6 +55,21 @@ mlflow-server = [
     "mlflow>=3.19.0",
     "psycopg[binary]>=3.3.10",
 ]
+# Installed in the scorer image: what the scoring consumer imports, without the training and
+# pipeline packages. Versions are locked together with the project's.
+scorer = [
+    "confluent-kafka>=2.16.2",
+    "lightgbm>=4.7.0",
+    "mlflow>=3.19.0",
+    "pandas==3.0.6",
+    "pandera>=0.37.1",
+    "prometheus-client>=0.27.0",
+    "psycopg[binary]>=3.3.10",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pyyaml>=6.0.5",
+    "redis>=8.2.1",
+]
 
 [tool.ruff]
 line-length = 100

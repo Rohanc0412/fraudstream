@@ -21,6 +21,8 @@ from fraudstream.features.feature_engineering import (
 
 # 8 days: one more than the longest window, so no event expires while a window can still count it.
 STATE_TTL_SECONDS = LONGEST_WINDOW + HOURS_PER_DAY * SECONDS_PER_HOUR
+# 14 days, in wall-clock time: how long a repeated transaction is recognised.
+PROCESSED_TTL_SECONDS = 14 * HOURS_PER_DAY * SECONDS_PER_HOUR
 
 
 class StateStore(Protocol):
@@ -85,7 +87,31 @@ class RedisStore:
 
     def put(self, card_id: str, state: CardState) -> None:
         """Replace the state of a card and restart its expiry; see StateStore.put."""
-        self._client.set(_build_key(card_id), json.dumps(state.to_dict()), ex=STATE_TTL_SECONDS)
+        _set_state(self._client, card_id, state)
+
+    def is_processed(self, trans_num: str) -> bool:
+        """Tell whether the state of a card already includes a transaction.
+
+        Args:
+            trans_num: ID of the transaction.
+
+        Returns:
+            True if put_processed stored it within PROCESSED_TTL_SECONDS.
+        """
+        return bool(self._client.exists(_build_processed_key(trans_num)))
+
+    def put_processed(self, card_id: str, state: CardState, trans_num: str) -> None:
+        """Replace the state of a card and mark the transaction it now includes, both or neither.
+
+        Args:
+            card_id: Pseudonym of the card.
+            state: State that includes the transaction.
+            trans_num: ID of the transaction.
+        """
+        with self._client.pipeline(transaction=True) as transaction:
+            _set_state(transaction, card_id, state)
+            transaction.set(_build_processed_key(trans_num), 1, ex=PROCESSED_TTL_SECONDS)
+            transaction.execute()
 
 
 # Any: see compute_features.
@@ -93,7 +119,7 @@ def process(txn: dict[str, Any], store: StateStore) -> dict[str, float | str]:
     """Compute the features of a transaction, then add it to the stored state of its card.
 
     The state is saved before this returns. The scoring consumer must write its decision first, so
-    it calls get, compute_features, update_state and put itself.
+    it calls get, compute_features, update_state and RedisStore.put_processed itself.
 
     Args:
         txn: Transaction as compute_features needs it, plus card_id; not modified. Transactions of
@@ -112,3 +138,11 @@ def process(txn: dict[str, Any], store: StateStore) -> dict[str, float | str]:
 
 def _build_key(card_id: str) -> str:
     return f"card:{card_id}"
+
+
+def _build_processed_key(trans_num: str) -> str:
+    return f"processed:{trans_num}"
+
+
+def _set_state(client: "Redis[str]", card_id: str, state: CardState) -> None:
+    client.set(_build_key(card_id), json.dumps(state.to_dict()), ex=STATE_TTL_SECONDS)

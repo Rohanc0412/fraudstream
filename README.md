@@ -28,6 +28,7 @@ make train-baseline        # train the baseline model and log it to MLflow
 make train                 # tune, train, register and gate a model
 make topics                # create the Kafka topics
 make migrate               # create the database tables
+make scorer                # start the scoring consumer
 uv run python -m fraudstream.streaming.transaction_replayer --end 2020-07-02  # replay one day
 make down                  # stop the services and keep their data
 make help                  # list all commands
