@@ -214,3 +214,31 @@ Measured on 2026-12-23 on the same machine, by calling `route` with `canary_pct`
 | --- | --- | --- |
 | `canary_pct` 10, shadow off | 5,000 | Share of the challenger within 8-12%; no shadow rows |
 | `canary_pct` 0, shadow on | One per transaction of the day | All by the champion; one shadow row for each |
+
+## Feature parity
+
+Measured on 2026-12-23 on the same machine with `make verify-t17`: the first 5,000 transactions of the
+test fixture (50 cards, 15 days). The batch builder ran on Windows. The scorer ran in its Linux
+container and started with an empty Redis database. Two values match if they differ by at most 1e-9;
+`category` must be equal.
+
+| Features | Share matching | Largest difference |
+| --- | --- | --- |
+| `cnt_1h`, `cnt_24h`, `cnt_7d` | 100% | 0 |
+| `sum_amt_1h`, `sum_amt_24h`, `sum_amt_7d` | 100% | 0 |
+| `max_amt_1h`, `max_amt_24h`, `max_amt_7d` | 100% | 0 |
+| `secs_since_last`, `amt_to_card_avg` | 100% | 0 |
+| `dist_km` | 100% | 2.8e-14 (211 rows are not equal to the last digit) |
+| `hour`, `category`, `amt` | 100% | 0 |
+| All 75,000 values | 100% | 2.8e-14 |
+
+With the 1h window set to 3,500 s in the scorer only, the comparison fails as it should:
+
+| Features | Share matching | Rows that differ |
+| --- | --- | --- |
+| `cnt_1h`, `sum_amt_1h` | 99.02% | 49 |
+| `max_amt_1h` | 99.34% | 33 |
+| The other 12 | 100% | 0 |
+
+In 49 of the 5,000 rows, the card has an earlier transaction between 3,500 and 3,600 seconds ago, so
+the test finds every row that the wrong window can change. Both tests together take about 1.5 minutes.

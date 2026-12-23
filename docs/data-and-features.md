@@ -142,6 +142,12 @@ event-time order for each card.
 state. In Redis, a card with no transaction for 8 days of real time loses its state, so its next
 transaction gets the values in the "Without history" column.
 
+### Online and offline parity
+
+Training reads the feature table; live decisions use what the scorer computes. `make verify-t17`
+sends the same transactions through both and fails if any value differs by more than 1e-9. The
+shares are in [Results](results.md#feature-parity).
+
 ### Feature table
 
 `make features` runs `fraudstream.features.batch_feature_builder`. It validates

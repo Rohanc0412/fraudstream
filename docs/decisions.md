@@ -938,3 +938,37 @@ value stops the scorer.
 - `shadow_scores` has fewer rows than `decisions` if the challenger failed, so a comparison must join
   on `trans_num`.
 - A challenger that fails on events it must decide as canary still stops the scorer.
+
+## ADR-0034: Feature parity measured on the running scorer
+
+### Context
+
+The batch builder and the scorer call the same feature code, but they can still differ: through JSON,
+Kafka order, Redis, the versions in the image, or a change to one path only. A parity test that never
+fails proves nothing, so it must also be shown to detect a small skew.
+
+### Decision
+
+`make verify-t17` sends 5,000 fixture transactions through Kafka to the scorer container and compares
+the features in the `decisions` table with the batch builder's. The tolerance is an absolute 1e-9.
+
+A second test starts the same container with a short program that sets the 1h window to 3,500 s and
+then runs the scoring consumer. The batch builder runs in the test process and keeps the right window.
+The comparison must fail, and only in the three 1h features.
+
+The test uses the first Redis database without keys, from 14 downwards, and deletes only its own keys.
+
+### Alternatives considered
+
+- The scorer in a thread of the test process: pytest's `monkeypatch` would work, but both paths would
+  share one Python, one NumPy and one `WINDOWS` dictionary, and the image would go untested.
+- `FLUSHDB` on a fixed database: always empty, but it deletes whatever else is there.
+- Evenly spaced rows over all 60 days: fewer transactions per hour, so fewer rows would show a wrong
+  1h window.
+
+### Consequences
+
+- The test needs `make up` and takes about 1.5 minutes, so it is part of `make verify-stack` only.
+- A run against an old image compares old code; `make verify-t17` builds the image first.
+- An error in the shared feature code changes both sides equally and stays hidden here. The unit tests
+  of `feature_engineering.py` cover that.
