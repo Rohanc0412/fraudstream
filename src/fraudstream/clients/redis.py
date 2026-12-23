@@ -1,4 +1,4 @@
-"""Redis client factory, used for online card state and the canary percentage."""
+"""Redis client factory, used for online card state and the rollout controls."""
 
 from redis import Redis
 

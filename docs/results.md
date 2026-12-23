@@ -198,3 +198,19 @@ time.
 | Memory of the container | 199 MiB |
 | From moving the aliases to the first decision of the new model | 26 s |
 | Share of events on the challenger with `canary_pct` 30 (1,000 events) | 32% |
+
+## Canary routing
+
+Measured on 2026-12-23 on the same machine, by calling `route` with `canary_pct` 10.
+
+| Transactions | Share routed to the challenger |
+| --- | --- |
+| 100,000 random IDs, seed 42 | 9.93% |
+| The 1,854 transactions of 2020-07-01 in the real data | 10.57% (196) |
+
+`make verify-t16` runs the scorer container on simulated days made from the test fixture:
+
+| Rollout controls | Decisions | Result |
+| --- | --- | --- |
+| `canary_pct` 10, shadow off | 5,000 | Share of the challenger within 8-12%; no shadow rows |
+| `canary_pct` 0, shadow on | One per transaction of the day | All by the champion; one shadow row for each |

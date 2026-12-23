@@ -1,0 +1,2 @@
+# Transactions that the scorer handles between two reads of the rollout keys in Redis.
+controls_refresh_events: 100

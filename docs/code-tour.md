@@ -28,7 +28,10 @@ Purpose: map each concept to the file and function that implements it.
 | State and dedupe key together | `features/state_store.py` | `RedisStore.put_processed` | One Redis `MULTI`/`EXEC` |
 | Dead letters | `streaming/scoring_consumer.py` | `describe_problems` | Reason without the event's values |
 | Oversized dead letters | `streaming/scoring_consumer.py` | `publish` | `MessageTooLargeError` leads to a shortened copy |
-| Canary routing | `serving/model_router.py` | `pick_model` | SHA-256 of `trans_num` modulo 100 |
+| Canary routing | `serving/model_router.py` | `route` | SHA-256 of `trans_num` modulo 100 |
+| Fallback without a challenger | `serving/model_router.py` | `pick_model` | The champion scores |
+| Rollout controls | `serving/model_router.py` | `RolloutControlsCache` | Reads Redis every 100 events |
+| Shadow mode | `streaming/scoring_consumer.py` | `write_shadow_score` | Challenger's result, in its own table only |
 | Approve, review or decline | `serving/model_router.py` | `decide` | Thresholds of the model that scored |
 | Model hot swap | `registry/model_loader.py` | `LiveModelWatcher` | Polls aliases in a thread, swaps both at once |
 | Scorer metrics | `monitoring/metrics.py` | `serve_scorer_metrics` | Prometheus client over HTTP |

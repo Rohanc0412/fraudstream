@@ -23,6 +23,10 @@ DECISIONS_MADE = Counter(
 DUPLICATES_SKIPPED = Counter(
     "fraudstream_duplicates_skipped", "Transactions skipped because they were already processed."
 )
+SHADOW_FAILURES = Counter(
+    "fraudstream_shadow_failures",
+    "Transactions that the challenger could not score in shadow mode.",
+)
 DEAD_LETTERS = Counter(
     "fraudstream_dead_letters", "Messages that failed validation and went to the DLQ."
 )

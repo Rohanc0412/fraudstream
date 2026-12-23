@@ -16,7 +16,9 @@ from fakeredis import FakeRedis
 from fraudstream.data.event_models import DecisionEvent
 from fraudstream.exceptions import EventDeliveryError
 from fraudstream.features.state_store import InMemoryStore, RedisStore, process
+from fraudstream.monitoring.metrics import SHADOW_FAILURES
 from fraudstream.registry.model_loader import LiveModels, LoadedModel
+from fraudstream.serving.model_router import RolloutControlsCache
 from fraudstream.sim_clock import SimClock
 from fraudstream.streaming import scoring_consumer
 from fraudstream.streaming.scoring_consumer import ScoringConsumer
@@ -74,6 +76,17 @@ class AmountModel:
         return np.minimum(rows["amt"].to_numpy() / 1_000, 1.0)
 
 
+class BrokenModel:
+    """Booster that cannot score."""
+
+    def predict(self, _rows: pd.DataFrame) -> np.ndarray:
+        """Fail like a model that was trained on other features."""
+        raise ValueError("wrong number of features")
+
+
+CHALLENGER = LoadedModel("2", AmountModel(), 0.1, 0.01)
+
+
 class World:
     """Everything that outlives the process: topics, committed offset, table and Redis."""
 
@@ -82,6 +95,7 @@ class World:
         self.messages = messages
         self.committed = 0
         self.table: dict[str, DecisionEvent] = {}
+        self.shadow_table: dict[str, DecisionEvent] = {}
         self.sent: list[dict[str, Any]] = []
         self.redis = FakeRedis(decode_responses=True)
         self.models = LiveModels(LoadedModel("1", AmountModel(), 0.5, 0.05), None)
@@ -105,6 +119,15 @@ class World:
         """Insert unless present, like the SQL."""
         self.step("insert", lambda: self.table.setdefault(decision.trans_num, decision) and None)
         return self.table[decision.trans_num]
+
+    def write_shadow_score(self, _connection: object, shadow: DecisionEvent) -> None:
+        """Insert unless present, like the SQL."""
+        self.step("shadow", lambda: self.shadow_table.setdefault(shadow.trans_num, shadow) and None)
+
+    def start_shadow(self, challenger: LoadedModel = CHALLENGER) -> None:
+        """Add a challenger and turn shadow mode on."""
+        self.models = self.models._replace(challenger=challenger)
+        self.redis.set("rollout:shadow", "on")
 
     def start(self) -> ScoringConsumer:
         """Start a process that reads from the committed offset."""
@@ -142,6 +165,7 @@ class World:
             None,
             self.redis,
             SimpleNamespace(models=self.models),
+            RolloutControlsCache(self.redis, refresh_events=1),
             self.clock,
         )
 
@@ -163,6 +187,7 @@ def world(day: pd.DataFrame, monkeypatch: pytest.MonkeyPatch) -> World:
     bodies = [event.model_dump_json().encode() for event in build_events(day)]
     world = World([FakeMessage(body, offset=offset) for offset, body in enumerate(bodies)])
     monkeypatch.setattr(scoring_consumer, "write_decision", world.write_decision)
+    monkeypatch.setattr(scoring_consumer, "write_shadow_score", world.write_shadow_score)
     put_processed = RedisStore.put_processed
     monkeypatch.setattr(
         RedisStore,
@@ -197,10 +222,11 @@ def test_run_processes_every_event_once(world: World, day: pd.DataFrame) -> None
 
 def test_run_follows_the_order_of_design_rule_1(world: World) -> None:
     world.messages = world.messages[:1]
+    world.start_shadow()
 
     world.start().run(world.stop)
 
-    assert world.steps == ["insert", "publish", "state", "commit"]
+    assert world.steps == ["insert", "publish", "shadow", "state", "commit"]
 
 
 def test_run_decision_message_equals_row_and_is_keyed_by_card(
@@ -218,10 +244,11 @@ def test_run_decision_message_equals_row_and_is_keyed_by_card(
 
 
 @pytest.mark.parametrize("moment", ["before", "after"])
-@pytest.mark.parametrize("step", ["insert", "publish", "state", "commit"])
+@pytest.mark.parametrize("step", ["insert", "publish", "shadow", "state", "commit"])
 def test_run_crash_at_any_step_then_restart_processes_every_event_once(
     world: World, day: pd.DataFrame, moment: str, step: str
 ) -> None:
+    world.start_shadow()
     world.crash_at = (moment, step, EVENT_COUNT // 2)
     with pytest.raises(CrashError):
         world.start().run(world.stop)
@@ -229,6 +256,7 @@ def test_run_crash_at_any_step_then_restart_processes_every_event_once(
     world.start().run(world.stop)
 
     assert_everything_processed_once(world, day)
+    assert world.shadow_table.keys() == world.table.keys()
 
 
 def test_run_retry_with_new_model_publishes_the_stored_decision(world: World) -> None:
@@ -258,13 +286,66 @@ def test_run_repeated_events_change_nothing(world: World, day: pd.DataFrame) -> 
 
 
 def test_run_canary_pct_100_uses_challenger(world: World) -> None:
-    world.models = world.models._replace(challenger=LoadedModel("2", AmountModel(), 0.5, 0.05))
-    world.redis.set("canary_pct", 100)
+    world.models = world.models._replace(challenger=CHALLENGER)
+    world.redis.set("rollout:canary_pct", 100)
 
     world.start().run(world.stop)
 
     used = {(decision.model_role, decision.model_version) for decision in world.table.values()}
     assert used == {("challenger", "2")}
+    assert world.shadow_table == {}
+
+
+def test_run_shadow_scores_every_event_without_deciding(world: World) -> None:
+    world.start().run(world.stop)
+    champion_table, champion_sent = dict(world.table), list(world.sent)
+    world.committed = 0
+    world.table.clear()
+    world.sent.clear()
+    world.redis.flushall()
+    world.start_shadow()
+
+    world.start().run(world.stop)
+
+    assert (world.table, world.sent) == (champion_table, champion_sent)
+    assert world.shadow_table.keys() == world.table.keys()
+    assert {shadow.model_version for shadow in world.shadow_table.values()} == {"2"}
+    # The thresholds are the challenger's own: 100 dollars is a decline for it only.
+    for shadow in world.shadow_table.values():
+        assert (shadow.decision == "decline") == (shadow.score >= 0.1)
+
+
+def test_run_shadow_with_canary_also_covers_events_of_challenger(world: World) -> None:
+    world.start_shadow()
+    world.redis.set("rollout:canary_pct", 50)
+
+    world.start().run(world.stop)
+
+    assert {decision.model_role for decision in world.table.values()} == {"champion", "challenger"}
+    assert world.shadow_table.keys() == world.table.keys()
+    for trans_num, decision in world.table.items():
+        if decision.model_role == "challenger":
+            assert world.shadow_table[trans_num] == decision
+
+
+def test_run_shadow_without_challenger_only_decides(world: World) -> None:
+    world.redis.set("rollout:shadow", "on")
+
+    world.start().run(world.stop)
+
+    assert len(world.table) == EVENT_COUNT
+    assert world.shadow_table == {}
+
+
+def test_run_shadow_with_broken_challenger_keeps_deciding(world: World, day: pd.DataFrame) -> None:
+    world.start_shadow(CHALLENGER._replace(booster=BrokenModel()))
+    failures_before = SHADOW_FAILURES._value.get()
+
+    world.start().run(world.stop)
+
+    assert_everything_processed_once(world, day)
+    assert world.shadow_table == {}
+    assert SHADOW_FAILURES._value.get() - failures_before == EVENT_COUNT
 
 
 @pytest.mark.parametrize(
@@ -346,7 +427,7 @@ def test_run_undelivered_decision_raises_without_commit(world: World) -> None:
 def test_run_kafka_error_raises() -> None:
     message = SimpleNamespace(error=lambda: KafkaError(KafkaError.UNKNOWN_TOPIC_OR_PART))
     consumer = ScoringConsumer(
-        SimpleNamespace(poll=lambda _: message), None, None, FakeRedis(), None, SimClock()
+        SimpleNamespace(poll=lambda _: message), None, None, FakeRedis(), None, None, SimClock()
     )
 
     with pytest.raises(KafkaException):

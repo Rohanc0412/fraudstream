@@ -64,6 +64,7 @@ def check_category(category: str) -> str:
 
 
 type Decision = Literal["approve", "review", "decline"]
+type ModelRole = Literal["champion", "challenger"]
 
 EventTime = Annotated[AwareDatetime, AfterValidator(to_utc)]
 Latitude = Annotated[float, Field(ge=LATITUDE_RANGE["min_value"], le=LATITUDE_RANGE["max_value"])]
@@ -123,4 +124,4 @@ class DecisionEvent(BaseModel):
     score: float
     decision: Decision
     model_version: str
-    model_role: str
+    model_role: ModelRole

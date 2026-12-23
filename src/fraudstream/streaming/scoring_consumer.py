@@ -3,8 +3,9 @@
 It reads ``transactions``, writes each decision to Postgres and to ``decisions``, and keeps the
 state of each card in Redis. It upholds design rule 1. The steps of one event always run in the same
 order: validate, skip if processed, read state, compute features, pick model, score, write decision,
-update state, advance the clock, commit the offset. Every step before the commit can be repeated
-without harm, so any error may stop the process: after a restart, it reads the same event again.
+write shadow score if shadow mode is on, update state, advance the clock, commit the offset. Every
+step before the commit can be repeated without harm, so any error may stop the process: after a
+restart, it reads the same event again.
 
 Usage: uv run python -m fraudstream.streaming.scoring_consumer [--topic-prefix TEXT]
 [--model-name NAME]
@@ -27,7 +28,7 @@ from fraudstream.clients.kafka import create_kafka_consumer, create_kafka_produc
 from fraudstream.clients.mlflow import select_server
 from fraudstream.clients.postgres import create_postgres_connection
 from fraudstream.clients.redis import create_redis_client
-from fraudstream.data.event_models import DecisionEvent, TransactionEvent
+from fraudstream.data.event_models import DecisionEvent, ModelRole, TransactionEvent
 from fraudstream.exceptions import EventDeliveryError, MessageTooLargeError
 from fraudstream.features.feature_engineering import compute_features, update_state
 from fraudstream.features.state_store import RedisStore
@@ -36,11 +37,18 @@ from fraudstream.monitoring.metrics import (
     DEAD_LETTERS,
     DECISIONS_MADE,
     DUPLICATES_SKIPPED,
+    SHADOW_FAILURES,
     observe_decision_latency,
     serve_scorer_metrics,
 )
-from fraudstream.registry.model_loader import LiveModelWatcher, score
-from fraudstream.serving.model_router import decide, pick_model, read_canary_pct
+from fraudstream.registry.model_aliases import CHALLENGER
+from fraudstream.registry.model_loader import LiveModelWatcher, LoadedModel, score
+from fraudstream.serving.model_router import (
+    RolloutControlsCache,
+    decide,
+    load_refresh_events,
+    pick_model,
+)
 from fraudstream.settings import Settings
 from fraudstream.sim_clock import SimClock, sim_clock
 from fraudstream.streaming.topics import (
@@ -72,6 +80,11 @@ SELECT_DECISION = """
     FROM decisions
     WHERE trans_num = %s
 """
+INSERT_SHADOW_SCORE = """
+    INSERT INTO shadow_scores (trans_num, ts, score, decision, model_version)
+    VALUES (%s, %s, %s, %s, %s)
+    ON CONFLICT (trans_num) DO NOTHING
+"""
 
 
 def write_decision(connection: psycopg.Connection, decision: DecisionEvent) -> DecisionEvent:
@@ -100,6 +113,25 @@ def write_decision(connection: psycopg.Connection, decision: DecisionEvent) -> D
             return decision
         row = cursor.execute(SELECT_DECISION, (decision.trans_num,)).fetchone()
     return DecisionEvent.model_validate(row)
+
+
+def write_shadow_score(connection: psycopg.Connection, shadow: DecisionEvent) -> None:
+    """Store what the challenger would have decided, unless the transaction already has a row.
+
+    Args:
+        connection: Open connection to the database with the shadow_scores table.
+        shadow: Decision of the challenger. Its features are left out, as the decisions table has
+            the same ones.
+    """
+    values = (
+        shadow.trans_num,
+        shadow.ts,
+        shadow.score,
+        shadow.decision,
+        shadow.model_version,
+    )
+    with connection.transaction():
+        connection.execute(INSERT_SHADOW_SCORE, values)
 
 
 def publish(
@@ -158,6 +190,35 @@ def describe_problems(error: ValidationError) -> str:
     return "; ".join(problems)[:MAX_REASON_LENGTH]
 
 
+def make_decision(
+    event: TransactionEvent,
+    features: dict[str, float | str],
+    role: ModelRole,
+    model: LoadedModel,
+) -> DecisionEvent:
+    """Score a transaction with one model and apply the thresholds of that model.
+
+    Args:
+        event: Transaction to score.
+        features: Output of compute_features for it.
+        role: Alias through which the model is live.
+        model: Model to score with.
+
+    Returns:
+        The decision, not stored yet.
+    """
+    fraud_score = float(score(model.booster, pd.DataFrame([features]))[0])
+    return DecisionEvent(
+        trans_num=event.trans_num,
+        ts=event.ts,
+        features=features,
+        score=fraud_score,
+        decision=decide(fraud_score, model),
+        model_version=model.version,
+        model_role=role,
+    )
+
+
 class ScoringConsumer:
     """Processes the messages of one Kafka consumer, one at a time."""
 
@@ -168,6 +229,7 @@ class ScoringConsumer:
         connection: psycopg.Connection,
         redis_client: "Redis[str]",
         watcher: LiveModelWatcher,
+        controls: RolloutControlsCache,
         clock: SimClock = sim_clock,
         topic_prefix: str = "",
     ) -> None:
@@ -176,18 +238,19 @@ class ScoringConsumer:
         Args:
             consumer: Kafka consumer without auto-commit, subscribed by the caller.
             producer: Idempotent producer that nothing else uses.
-            connection: Connection to the database with the decisions table.
-            redis_client: Client for card states, processed transactions and canary_pct.
+            connection: Connection to the database with the decisions and shadow_scores tables.
+            redis_client: Client for card states and processed transactions.
             watcher: Source of the live models.
+            controls: Source of canary_pct and the shadow switch.
             clock: Event-time clock to advance.
             topic_prefix: Text before the name of every topic written to.
         """
         self._consumer = consumer
         self._producer = producer
         self._connection = connection
-        self._redis_client = redis_client
         self._store = RedisStore(redis_client)
         self._watcher = watcher
+        self._controls = controls
         self._clock = clock
         self._topic_prefix = topic_prefix
         self._logger = get_logger("scoring_consumer")
@@ -234,7 +297,11 @@ class ScoringConsumer:
         txn = event.model_dump()
         state = self._store.get(event.card_id)
         features = compute_features(txn, state)
-        decision = write_decision(self._connection, self._make_decision(event, features))
+        # Each read once, because both can change while the event is processed.
+        models, controls = self._watcher.models, self._controls.get_for_next_event()
+        role, model = pick_model(event.trans_num, models, controls.canary_pct)
+        made = make_decision(event, features, role, model)
+        decision = write_decision(self._connection, made)
         publish(
             self._producer,
             self._topic_prefix + DECISIONS.name,
@@ -243,26 +310,32 @@ class ScoringConsumer:
         )
         DECISIONS_MADE.labels(decision.decision, decision.model_role).inc()
         observe_decision_latency(sent_at)
+        if controls.is_shadow_on and models.challenger is not None:
+            self._score_in_shadow(event, features, models.challenger, made)
         # After the decision: a crash before this line leaves the state as it was for the retry.
         self._store.put_processed(event.card_id, update_state(txn, state), event.trans_num)
         self._clock.advance(event.ts)
 
-    def _make_decision(
-        self, event: TransactionEvent, features: dict[str, float | str]
-    ) -> DecisionEvent:
-        role, model = pick_model(
-            event.trans_num, self._watcher.models, read_canary_pct(self._redis_client)
-        )
-        fraud_score = float(score(model.booster, pd.DataFrame([features]))[0])
-        return DecisionEvent(
-            trans_num=event.trans_num,
-            ts=event.ts,
-            features=features,
-            score=fraud_score,
-            decision=decide(fraud_score, model),
-            model_version=model.version,
-            model_role=role,
-        )
+    def _score_in_shadow(
+        self,
+        event: TransactionEvent,
+        features: dict[str, float | str],
+        challenger: LoadedModel,
+        made: DecisionEvent,
+    ) -> None:
+        if made.model_role == CHALLENGER:
+            shadow = made
+        else:
+            try:
+                shadow = make_decision(event, features, CHALLENGER, challenger)
+            except Exception:  # A broken challenger must not stop the champion from scoring.
+                SHADOW_FAILURES.inc()
+                self._logger.exception(
+                    "cannot score in shadow",
+                    extra={"trans_num": event.trans_num, "model_version": challenger.version},
+                )
+                return
+        write_shadow_score(self._connection, shadow)
 
     def _send_to_dlq(self, message: Message, error: ValidationError) -> None:
         topic = self._topic_prefix + TRANSACTIONS_DLQ.name
@@ -311,6 +384,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
         arguments: Command-line arguments; None reads them from the process.
     """
     model_config = load_model_config()
+    refresh_events = load_refresh_events()
     parser = argparse.ArgumentParser(description="Score the transactions on the Kafka stream.")
     parser.add_argument(
         "--topic-prefix",
@@ -349,8 +423,9 @@ def main(arguments: Sequence[str] | None = None) -> None:
             get_logger("scoring_consumer").info(
                 "started", extra={"model_version": watcher.models.champion.version}
             )
+            controls = RolloutControlsCache(redis_client, refresh_events)
             ScoringConsumer(
-                consumer, producer, connection, redis_client, watcher, topic_prefix=prefix
+                consumer, producer, connection, redis_client, watcher, controls, topic_prefix=prefix
             ).run(stop)
     finally:
         # Leaves the group at once, so a restart need not wait until the session times out.
