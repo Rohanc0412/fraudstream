@@ -56,7 +56,8 @@ def read_transactions(path: Path) -> pd.DataFrame:
         DataValidationError: If a column that ingestion needs is missing.
     """
     # As a number, a card number could lose leading zeros or precision, which changes its card_id.
-    transactions = pd.read_csv(path, dtype={"cc_num": "str"})
+    # The default float parser can be off in the last digit, depending on the pandas version.
+    transactions = pd.read_csv(path, dtype={"cc_num": "str"}, float_precision="round_trip")
     missing_columns = REQUIRED_COLUMNS - set(transactions.columns)
     if missing_columns:
         raise DataValidationError(f"{path} lacks columns: {', '.join(sorted(missing_columns))}")
