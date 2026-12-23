@@ -9,9 +9,10 @@ services, client factories, settings, logging and the event-time clock exist tod
 from card history and the stores for card state exist too. The batch feature builder uses them to
 write the feature table. The transaction replayer sends the `replay` split to Kafka and stores its
 labels in Postgres; nothing reads the labels yet. The scoring consumer reads the transactions and
-writes a decision for each. The training pipeline reads that table,
-registers a model version and makes it the champion if it passes the promotion gate. Baseline
-training logs a run to MLflow for comparison and registers nothing.
+writes a decision for each. In shadow mode it also stores what the challenger would have decided.
+The training pipeline reads that table, registers a model version and makes it the champion if it
+passes the promotion gate. Baseline training logs a run to MLflow for comparison and registers
+nothing.
 
 ```mermaid
 flowchart LR
@@ -23,9 +24,9 @@ flowchart LR
     split -->|replay| replayer
     replayer[Transaction replayer] -->|transactions, keyed by card_id| scorer[Scoring consumer]
     replayer -->|labels| postgres
-    scorer <-->|card state, canary_pct| redis[(Redis)]
+    scorer <-->|card state, rollout controls| redis[(Redis)]
     registry[MLflow registry] -->|champion, challenger| scorer
-    scorer -->|decision rows| postgres[(Postgres)]
+    scorer -->|decision rows, shadow scores| postgres[(Postgres)]
     scorer -->|decisions topic| console[Console API]
     scorer -->|invalid messages| dlq[transactions.dlq]
     postgres --> drift[Drift detection]
@@ -79,7 +80,7 @@ One process handles one event at a time, in this order:
 flowchart LR
     validate --> dedupe[skip if processed] --> state[read card state] --> features[compute features]
     features --> pick[pick model] --> score --> row[insert decision] --> message[send to decisions]
-    message --> redis[update state and mark processed] --> clock[advance clock] --> commit[commit offset]
+    message --> shadow[insert shadow score, if on] --> redis[update state and mark processed] --> clock[advance clock] --> commit[commit offset]
     validate -->|invalid| dlq[send to transactions.dlq] --> commit
     dedupe -->|processed| commit
 ```
@@ -90,12 +91,15 @@ is safe to repeat ([ADR-0031](decisions.md)).
 | Topic | Rule |
 | --- | --- |
 | Model choice | Challenger if `int(sha256(trans_num), 16) % 100 < canary_pct`, else champion |
-| No challenger | The champion scores everything |
+| No challenger | The champion scores everything, and shadow mode does nothing |
+| Shadow mode | If `rollout:shadow` is `on`, the challenger also scores every event, also those it decides as canary. The result goes only to `shadow_scores` |
+| Challenger fails in shadow mode | Logged and counted in `fraudstream_shadow_failures_total`; the decision stands and the event has no shadow row |
+| Rollout controls | Read from Redis every 100 scored events (`controls_refresh_events` in `config/rollout.yaml`) and at the first event after a start |
 | Decision | `decline` from `decline_threshold` upwards, `review` from `review_threshold` upwards, else `approve`; both are tags of the model version |
 | New models | A background thread reads the aliases every 30 s (`alias_poll_seconds` in `config/model.yaml`) and swaps the models without a restart |
 | Invalid messages | The original key, body and headers go to `transactions.dlq`, with the reason in the header `error` |
 | Invalid and too large | If that does not fit into Kafka's size limit: the first 10,000 bytes, `error` and the headers `source_topic`, `source_partition`, `source_offset` and `source_bytes` |
-| Metrics | Port 8001, path `/metrics`: decisions, duplicates, dead letters and latency from `sent_at` |
+| Metrics | Port 8001, path `/metrics`: decisions, duplicates, dead letters, shadow failures and latency from `sent_at` |
 
 ## Components
 
@@ -119,7 +123,7 @@ is safe to repeat ([ADR-0031](decisions.md)).
 | Topics | `src/fraudstream/streaming/topics.py` | Built |
 | Transaction replayer | `src/fraudstream/streaming/transaction_replayer.py` | Built |
 | Scoring consumer | `src/fraudstream/streaming/scoring_consumer.py` | Built |
-| Model routing | `src/fraudstream/serving/model_router.py` | Built; no stage writes `canary_pct` yet |
+| Model routing | `src/fraudstream/serving/model_router.py` | Built; no stage writes the rollout keys yet |
 | Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
@@ -138,7 +142,7 @@ only.
 | Service | Role | Address for containers | Data volume |
 | --- | --- | --- | --- |
 | Redpanda | Kafka-compatible broker, one node | `redpanda:29092` | `redpanda-data` |
-| Redis | Card state and `canary_pct` | `redis:6379` | `redis-data` |
+| Redis | Card state and rollout controls | `redis:6379` | `redis-data` |
 | Postgres | Databases `fraud` and `mlflow` | `postgres:5432` | `postgres-data` |
 | MLflow | Tracking server, model registry and artifact proxy | `mlflow:5000` | `mlflow-artifacts` |
 | Prefect | Pipeline scheduling and run history | `prefect:4200` | `prefect-data` |
@@ -152,7 +156,8 @@ only.
 | --- | --- | --- |
 | `card:{card_id}` | `CardState` of the card as JSON | 8 days after its last update |
 | `processed:{trans_num}` | `1` once the card state includes the transaction | 14 days |
-| `canary_pct` | Whole number from 0 to 100; missing means 0 | None |
+| `rollout:canary_pct` | Whole number from 0 to 100; missing means 0 | None |
+| `rollout:shadow` | `on` or `off`; missing means `off` | None |
 
 ## Topics, tables and aliases
 
@@ -163,6 +168,7 @@ only.
 | `transactions.dlq` | Kafka topic, 1 partition | Messages that fail validation |
 | `labels` | Postgres table | Fraud label of each replayed transaction |
 | `decisions` | Postgres table | One decision per transaction |
+| `shadow_scores` | Postgres table | What the challenger would have decided, one row per transaction in shadow mode |
 | `schema_migrations` | Postgres table | Names of the migrations that have run |
 | `fraud-scorer` | MLflow registered model | One version per training pipeline run |
 | `champion`, `challenger` | MLflow aliases | Live model and rollout candidate |
@@ -193,6 +199,18 @@ A message on `decisions` is a `DecisionEvent` as JSON, with the same fields.
 | `decision` | `approve`, `review` or `decline` |
 | `model_version` | Version of `fraud-scorer` that gave the score |
 | `model_role` | `champion` or `challenger` |
+
+## Shadow scores table
+
+Nothing acts on these rows. Join them with `decisions` on `trans_num` to compare both models.
+
+| Column | Meaning |
+| --- | --- |
+| `trans_num` | Primary key |
+| `ts` | Event time of the transaction |
+| `score` | Fraud probability from the challenger |
+| `decision` | What the challenger's own thresholds make of the score |
+| `model_version` | Version of the challenger |
 
 ## Labels table
 

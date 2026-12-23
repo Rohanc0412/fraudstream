@@ -2,7 +2,7 @@
 
 Each test starts its own container with its own topics, consumer group, database schema, cards and
 model, so it can run next to the real scorer and next to other tests. Card states go to a separate
-Redis database.
+Redis database. The rollout keys there are shared, so run the tests that set them one at a time.
 """
 
 import hashlib
@@ -10,7 +10,7 @@ import json
 import os
 import subprocess
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 from uuid import uuid4
@@ -29,7 +29,8 @@ from fraudstream.features.batch_feature_builder import compute_feature_table
 from fraudstream.features.feature_engineering import select_model_inputs
 from fraudstream.features.state_store import RedisStore
 from fraudstream.pipelines import training_pipeline
-from fraudstream.registry.model_aliases import ModelAliases
+from fraudstream.registry.model_aliases import CHALLENGER, ModelAliases
+from fraudstream.serving.model_router import CANARY_PCT_KEY, SHADOW_KEY, route
 from fraudstream.settings import Settings
 from fraudstream.streaming import transaction_replayer
 from fraudstream.streaming.scoring_consumer import GROUP_ID
@@ -51,6 +52,8 @@ REDIS_TEST_DATABASE = 15
 WAIT_SECONDS = 300
 DOCKER_SECONDS = 120
 KAFKA_SECONDS = 30
+DAY, NEXT_DAY = "2019-02-20", "2019-02-21"
+BUSY_DAY_ROWS = 5_000
 MALFORMED = (b"not json", b"{}", b"", b"\xff\xfe", b"[1, 2]", b'{"trans_num": 1}')
 
 
@@ -146,19 +149,42 @@ def model_name(
     clean: pd.DataFrame,
     restored_mlflow_store: None,  # noqa: ARG001 - requested for its cleanup
 ) -> Iterator[str]:
-    """A small model that is champion under its own name on the real MLflow server."""
+    """A small model with two versions on the real MLflow server; the first is champion."""
     name = f"test-scorer-{uuid4().hex}"
     rows = compute_feature_table(clean.head(2_000))
-    booster = fit_model(select_model_inputs(rows), rows["is_fraud"], {"num_boost_round": 20})
     experiment_id = select_experiment(name, Settings().mlflow_tracking_uri)
     client = create_selected_store_client()
     tags = {"decline_threshold": "0.5", "review_threshold": "0.01"}
-    with mlflow.start_run(experiment_id=experiment_id):
-        training_pipeline.register.fn(booster, name, tags)
+    # Version 1 becomes the champion; version 2 is live only in tests that use challenger.
+    for tree_count in (20, 10):
+        params = {"num_boost_round": tree_count}
+        booster = fit_model(select_model_inputs(rows), rows["is_fraud"], params)
+        with mlflow.start_run(experiment_id=experiment_id):
+            training_pipeline.register.fn(booster, name, tags)
     ModelAliases(client, name).bootstrap()
     yield name
     client.delete_registered_model(name)
     client.delete_experiment(experiment_id)
+
+
+@pytest.fixture
+def challenger(model_name: str) -> Iterator[str]:
+    """Version 2 as challenger. Request it before scorer, which loads the models as it starts."""
+    client = create_selected_store_client()
+    ModelAliases(client, model_name).set_challenger("2")
+    yield "2"
+    client.delete_registered_model_alias(model_name, CHALLENGER)
+
+
+@pytest.fixture
+def set_rollout() -> Iterator[Callable[[int, str], None]]:
+    """Function that sets canary_pct and shadow; a new scorer reads them at its first event."""
+    with create_redis_client(Settings()) as client:
+        client.select(REDIS_TEST_DATABASE)
+        yield lambda canary_pct, shadow: client.mset(
+            {CANARY_PCT_KEY: canary_pct, SHADOW_KEY: shadow}
+        )
+        client.delete(CANARY_PCT_KEY, SHADOW_KEY)
 
 
 @pytest.fixture
@@ -212,6 +238,22 @@ def send(scorer: Scorer, transactions: pd.DataFrame) -> None:
     publish_events(build_events(transactions), producer, scorer.topic(TRANSACTIONS), speed=None)
 
 
+def replay_day(
+    scorer: Scorer,
+    transactions: pd.DataFrame,
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> pd.DataFrame:
+    """Replay the transactions of DAY, wait until they are scored and return them."""
+    input_path = folder / "transactions.parquet"
+    transactions.to_parquet(input_path, index=False)
+    monkeypatch.setattr(transaction_replayer, "TRANSACTIONS", scorer.topic(TRANSACTIONS))
+    arguments = ["--input", str(input_path), "--profile", "fixture"]
+    transaction_replayer.main([*arguments, "--start", DAY, "--end", NEXT_DAY])
+    scorer.wait_until_idle()
+    return transactions[transactions["ts"].dt.strftime("%Y-%m-%d") == DAY]
+
+
 def assert_processed_once(scorer: Scorer, transactions: pd.DataFrame) -> None:
     """Check that each transaction has one decision and counts once in the state of its card."""
     assert scorer.count_decisions() == (len(transactions), len(transactions))
@@ -228,16 +270,9 @@ def test_one_replayed_day_gives_one_valid_decision_per_message(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    input_path = tmp_path / "transactions.parquet"
-    transactions.to_parquet(input_path, index=False)
-    monkeypatch.setattr(transaction_replayer, "TRANSACTIONS", scorer.topic(TRANSACTIONS))
-    arguments: Sequence[str] = ["--input", str(input_path), "--profile", "fixture"]
-
-    transaction_replayer.main([*arguments, "--start", "2019-02-20", "--end", "2019-02-21"])
-    scorer.wait_until_idle()
+    day = replay_day(scorer, transactions, tmp_path, monkeypatch)
 
     sent_count = scorer.count_messages(TRANSACTIONS)
-    day = transactions[transactions["ts"].dt.strftime("%Y-%m-%d") == "2019-02-20"]
     assert sent_count == len(day) > 0
     assert_processed_once(scorer, day)
     assert scorer.count_messages(DECISIONS) == sent_count
@@ -245,6 +280,68 @@ def test_one_replayed_day_gives_one_valid_decision_per_message(
         rows = connection.execute("SELECT DISTINCT decision, model_role FROM decisions").fetchall()
     assert {decision for decision, _ in rows} <= {"approve", "review", "decline"}
     assert {role for _, role in rows} == {"champion"}
+
+
+def test_canary_pct_10_on_one_day_sends_a_tenth_to_challenger(
+    challenger: str,
+    scorer: Scorer,
+    set_rollout: Callable[[int, str], None],
+    transactions: pd.DataFrame,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A day of the fixture has about 330 rows, so with random IDs the share would often miss the
+    # limits by chance. The last 15 days in one make that a 1 in 400,000 event.
+    times = transactions["ts"]
+    busy_day = pd.Timestamp(DAY, tz="UTC") + (times - times.dt.normalize())
+    is_kept = transactions.index < len(transactions) - BUSY_DAY_ROWS
+    crowded = transactions.assign(ts=times.where(is_kept, busy_day)).sort_values(
+        ["ts", "trans_num"], ignore_index=True
+    )
+    set_rollout(10, "off")
+
+    day = replay_day(scorer, crowded, tmp_path, monkeypatch)
+
+    assert len(day) == BUSY_DAY_ROWS
+    assert_processed_once(scorer, day)
+    with create_postgres_connection(scorer.settings) as connection:
+        rows = connection.execute(
+            "SELECT trans_num, model_role, model_version FROM decisions"
+        ).fetchall()
+        shadow_count = connection.execute("SELECT count(*) FROM shadow_scores").fetchone()
+    assert all(role == route(trans_num, 10) for trans_num, role, _ in rows)
+    canary_versions = [version for _, role, version in rows if role == "challenger"]
+    assert 0.08 <= len(canary_versions) / len(rows) <= 0.12
+    assert set(canary_versions) == {challenger}
+    assert shadow_count == (0,)
+
+
+def test_shadow_on_scores_every_decision_without_changing_any(
+    challenger: str,
+    scorer: Scorer,
+    set_rollout: Callable[[int, str], None],
+    transactions: pd.DataFrame,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_rollout(0, "on")
+
+    day = replay_day(scorer, transactions, tmp_path, monkeypatch)
+
+    assert_processed_once(scorer, day)
+    assert scorer.count_messages(DECISIONS) == len(day)
+    with create_postgres_connection(scorer.settings) as connection:
+        roles = connection.execute("SELECT DISTINCT model_role FROM decisions").fetchall()
+        versions = connection.execute(
+            "SELECT model_version, count(*) FROM shadow_scores GROUP BY model_version"
+        ).fetchall()
+        unmatched = connection.execute(
+            "SELECT count(*) FROM decisions FULL JOIN shadow_scores USING (trans_num, ts) "
+            "WHERE decisions.score IS NULL OR shadow_scores.score IS NULL"
+        ).fetchone()
+    assert roles == [("champion",)]
+    assert versions == [(challenger, len(day))]
+    assert unmatched == (0,)
 
 
 def test_messages_sent_twice_are_processed_once(scorer: Scorer, transactions: pd.DataFrame) -> None:

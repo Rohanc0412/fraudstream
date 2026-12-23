@@ -73,8 +73,13 @@ The scorer needs `make up`, `make topics`, `make migrate` and a champion from `m
 before or after a replay; it begins with the oldest message that its group `fraudstream-scorer` has
 not committed. `make down` stops it together with the other services.
 
-To send part of the traffic to the challenger, set `canary_pct`, here to 10%. It applies to the next
-event: `docker compose exec redis redis-cli set canary_pct 10`.
+To send part of the traffic to the challenger, here 10%, run
+`docker compose exec redis redis-cli set rollout:canary_pct 10`. To let it score every transaction
+without deciding any, run `docker compose exec redis redis-cli set rollout:shadow on`, and `off` to
+stop. The scorer reads both keys every 100 events, so a change waits for up to 99 more events, or for
+a restart. Both need a version with the alias `challenger`.
+
+Shadow mode needs the table `shadow_scores`: run `make migrate` before `make scorer`.
 
 To read why messages were rejected, run `docker compose exec redpanda rpk topic consume
 transactions.dlq --offset start:end`. The header `error` has the reason. After a crash without a
@@ -157,14 +162,18 @@ The services listen on 127.0.0.1 only.
 | `ModelRegistryError`: no `decline_threshold` | Version not from the pipeline | Run `make train` |
 | `ModelRegistryError`: no `review_threshold` | Version not from the pipeline | Run `make train` |
 | `make scorer` fails, log says `has no champion` | No model is registered | Run `make train` |
-| `ConfigurationError` naming `canary_pct` | Not a whole number from 0 to 100 | Set it again in Redis |
+| `ConfigurationError` naming `rollout:canary_pct` | Not a whole number from 0 to 100 | Set it again in Redis |
+| `ConfigurationError` naming `rollout:shadow` | Neither `on` nor `off` | Set it again in Redis |
+| `ConfigurationError` naming `controls_refresh_events` | Not a whole number from 1 | Fix `config/rollout.yaml` |
+| `shadow_scores` stays empty | No challenger, or shadow mode is off | Set the alias and the key |
+| Scorer logs `cannot score in shadow` | The challenger is broken | Turn shadow mode off; decisions go on |
 | Scorer logs `cannot refresh models` | MLflow is away, or the champion is broken | Fix it; old models score on |
 | Scorer logs `cannot load challenger` | A tag or the model file is missing | Move the alias; the champion scores |
 | Prefect cannot connect to port 4200 | Prefect is not running | Run `make up`, or add `--offline` |
 | `null` metrics in `slices.json` | The slice has one class only | None needed (ADR-0025) |
 | `ConfigurationError`: topic has 0 partitions | The topic does not exist | Run `make topics` |
 | `ConfigurationError`: topic has another number of partitions | Created by hand or by a client | See below |
-| `UndefinedTable`: `labels` or `decisions` | The migrations have not run | Run `make migrate` |
+| `UndefinedTable`: `labels`, `decisions` or `shadow_scores` | The migrations have not run | Run `make migrate` |
 | `KafkaException` with `_TRANSPORT` | Redpanda is not running | Run `make up` |
 | `EventDeliveryError` | The broker stopped during a replay | Run `make up`, then replay again |
 | `the split has no transactions from` | `--start` and `--end` miss the split | Choose days inside it |

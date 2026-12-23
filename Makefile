@@ -16,7 +16,7 @@ KAGGLE := uv run kaggle
 	train train-smoke topics migrate scorer \
 	verify verify-stack verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
-	verify-t14 verify-t15
+	verify-t14 verify-t15 verify-t16
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -107,7 +107,7 @@ train-smoke: ## Run the training pipeline on the test fixture with 3 trials, wit
 
 verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 ## Run every check that needs no running services
 
-verify-stack: verify-t02 verify-t09-stack verify-t14 verify-t15 ## Run every check that needs running services
+verify-stack: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 ## Run every check that needs running services
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -168,4 +168,10 @@ verify-t15: ## Verify the scoring consumer: a one-day replay, duplicates, a cras
 	uv run pytest -q tests/unit/streaming/test_scoring_consumer.py \
 		tests/unit/serving/test_model_router.py tests/unit/registry/test_model_loader.py
 	docker compose build scorer
-	uv run pytest -q -m integration tests/integration/test_scoring_consumer.py
+	uv run pytest -q -m integration tests/integration/test_scoring_consumer.py -k "not canary and not shadow"
+
+verify-t16: ## Verify canary routing and shadow mode in the scorer (needs make up)
+	uv run pytest -q tests/unit/serving/test_model_router.py \
+		tests/unit/streaming/test_scoring_consumer.py
+	docker compose build scorer
+	uv run pytest -q -m integration tests/integration/test_scoring_consumer.py -k "canary or shadow"

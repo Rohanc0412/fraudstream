@@ -4,12 +4,14 @@ Runs after a version is registered. It upholds the rule that models are selected
 champion and challenger, so a promotion or rollback needs no code change.
 """
 
+from typing import Final
+
 from mlflow import MlflowClient
 
 from fraudstream.exceptions import ModelRegistryError
 
-CHAMPION = "champion"
-CHALLENGER = "challenger"
+CHAMPION: Final = "champion"
+CHALLENGER: Final = "challenger"
 
 
 class ModelAliases:

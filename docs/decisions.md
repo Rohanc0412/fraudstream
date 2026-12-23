@@ -889,7 +889,52 @@ dependency group from `uv.lock`, without the training and pipeline packages.
 
 ### Consequences
 
-- A rollback through the alias takes up to 30 s plus the download. Setting `canary_pct` to 0 stops the
-  challenger at the next event.
+- A rollback through the alias takes up to 30 s plus the download. Setting
+  `rollout:canary_pct` to 0 stops the challenger within 100 events (ADR-0033).
 - Changed threshold tags of a loaded version are ignored until a restart.
 - The dependency group repeats version limits from the project; `uv.lock` keeps the versions equal.
+
+## ADR-0033: Shadow scores in their own table, rollout controls cached
+
+### Context
+
+Before the challenger decides anything, its scores on live traffic must be comparable with the
+champion's. It must not influence a decision while it is only observed. The scorer also needs the
+canary percentage and the shadow switch for every event, and both must change without a restart.
+
+### Decision
+
+The scorer runs the challenger itself, after the decision is stored and published. The result goes
+to `shadow_scores` and nowhere else. The insert comes before the card state is updated, so a crash
+in between leads to a retry that still writes the row. `ON CONFLICT DO NOTHING` makes that safe.
+
+With shadow mode on, every event gets a shadow row, also those that the canary sends to the
+challenger. For those the score is reused, not computed again.
+
+If the challenger fails to score in shadow mode, the scorer logs and counts it and goes on. A
+database error still stops the scorer, as for any other write.
+
+`rollout:canary_pct` and `rollout:shadow` are read together, once per 100 scored events. An invalid
+value stops the scorer.
+
+### Alternatives considered
+
+- A second consumer for shadow scores: does not slow down the scorer, but needs the card states as
+  they were at each event, and breaks the rule of one scoring consumer (ADR-0001).
+- Shadow rows in `decisions` with another role: one table, but the primary key allows one row per
+  transaction, and a reader could take a shadow row for a decision.
+- Shadow row and decision in one database transaction: one commit fewer, but the decision then waits
+  for the challenger.
+- Reading Redis at every event: a change applies at once, but costs a round trip per event.
+- Refreshing after a time instead of a number of events: also bounds the delay on a quiet stream, but
+  adds a wall-clock read to the scorer (ADR-0003).
+
+### Consequences
+
+- Shadow mode adds a prediction and a commit per event. The decision of the event itself does not
+  wait for them, but events queued behind it do.
+- On a quiet stream a change can take long to apply, because it waits for up to 99 more events. This
+  also holds for a rollback to 0%. A restart applies it at once.
+- `shadow_scores` has fewer rows than `decisions` if the challenger failed, so a comparison must join
+  on `trans_num`.
+- A challenger that fails on events it must decide as canary still stops the scorer.
