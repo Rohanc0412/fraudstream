@@ -25,6 +25,6 @@ COPY src ./src
 ENV PATH=/opt/scorer/bin:$PATH PYTHONPATH=/app/src PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     OMP_NUM_THREADS=1
 USER scorer
-EXPOSE 8001
+EXPOSE 8000
 # The connection settings are set where the container runs.
 ENTRYPOINT ["python", "-m", "fraudstream.streaming.scoring_consumer"]

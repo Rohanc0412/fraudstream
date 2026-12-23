@@ -37,7 +37,9 @@ from fraudstream.monitoring.metrics import (
     DEAD_LETTERS,
     DECISIONS_MADE,
     DUPLICATES_SKIPPED,
-    SHADOW_FAILURES,
+    FRAUD_SCORE,
+    SCORING_ERRORS,
+    SHADOW_SCORING,
     observe_decision_latency,
     serve_scorer_metrics,
 )
@@ -308,7 +310,8 @@ class ScoringConsumer:
             key=event.card_id,
             value=decision.model_dump_json(),
         )
-        DECISIONS_MADE.labels(decision.decision, decision.model_role).inc()
+        DECISIONS_MADE.labels(decision.decision, decision.model_role, decision.model_version).inc()
+        FRAUD_SCORE.labels(decision.model_role).observe(decision.score)
         observe_decision_latency(sent_at)
         if controls.is_shadow_on and models.challenger is not None:
             self._score_in_shadow(event, features, models.challenger, made)
@@ -329,7 +332,7 @@ class ScoringConsumer:
             try:
                 shadow = make_decision(event, features, CHALLENGER, challenger)
             except Exception:  # A broken challenger must not stop the champion from scoring.
-                SHADOW_FAILURES.inc()
+                SCORING_ERRORS.labels(SHADOW_SCORING).inc()
                 self._logger.exception(
                     "cannot score in shadow",
                     extra={"trans_num": event.trans_num, "model_version": challenger.version},

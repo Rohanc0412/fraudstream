@@ -1,0 +1,11 @@
+# Loads every dashboard file in the folder at startup, and again when a file changes.
+apiVersion: 1
+
+providers:
+  - name: fraudstream
+    folder: FraudStream
+    type: file
+    # The files in Git are the only source, so a change in the browser cannot be saved.
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

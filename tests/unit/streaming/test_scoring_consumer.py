@@ -12,11 +12,12 @@ import pandas as pd
 import pytest
 from confluent_kafka import KafkaError, KafkaException
 from fakeredis import FakeRedis
+from prometheus_client import REGISTRY
 
 from fraudstream.data.event_models import DecisionEvent
 from fraudstream.exceptions import EventDeliveryError
 from fraudstream.features.state_store import InMemoryStore, RedisStore, process
-from fraudstream.monitoring.metrics import SHADOW_FAILURES
+from fraudstream.monitoring.metrics import SHADOW_SCORING
 from fraudstream.registry.model_loader import LiveModels, LoadedModel
 from fraudstream.serving.model_router import RolloutControlsCache
 from fraudstream.sim_clock import SimClock
@@ -27,6 +28,11 @@ from fraudstream.streaming.transaction_replayer import build_events
 pytestmark = pytest.mark.unit
 
 EVENT_COUNT = 60
+
+
+def read_metric(name: str, **labels: str) -> float:
+    """Read a metric of this process; one without a value yet counts as 0."""
+    return REGISTRY.get_sample_value(name, labels) or 0.0
 
 
 class CrashError(Exception):
@@ -339,13 +345,41 @@ def test_run_shadow_without_challenger_only_decides(world: World) -> None:
 
 def test_run_shadow_with_broken_challenger_keeps_deciding(world: World, day: pd.DataFrame) -> None:
     world.start_shadow(CHALLENGER._replace(booster=BrokenModel()))
-    failures_before = SHADOW_FAILURES._value.get()
+    failures_before = read_metric("scoring_errors_total", kind=SHADOW_SCORING)
 
     world.start().run(world.stop)
 
     assert_everything_processed_once(world, day)
     assert world.shadow_table == {}
-    assert SHADOW_FAILURES._value.get() - failures_before == EVENT_COUNT
+    failures = read_metric("scoring_errors_total", kind=SHADOW_SCORING) - failures_before
+    assert failures == EVENT_COUNT
+
+
+def test_run_counts_decisions_by_type_role_and_version(world: World) -> None:
+    world.models = LiveModels(LoadedModel("counted", AmountModel(), 0.5, 0.05), None)
+    scores_before = read_metric("fraud_score_count", model_role="champion")
+
+    world.start().run(world.stop)
+
+    expected = Counter(decision.decision for decision in world.table.values())
+    counted = {
+        name: read_metric(
+            "decisions_total", decision=name, model_role="champion", model_version="counted"
+        )
+        for name in expected
+    }
+    assert counted == expected
+    scores = read_metric("fraud_score_count", model_role="champion") - scores_before
+    assert scores == EVENT_COUNT
+
+
+def test_run_shadow_scores_stay_out_of_the_score_metric(world: World) -> None:
+    world.start_shadow()
+    scores_before = read_metric("fraud_score_count", model_role="challenger")
+
+    world.start().run(world.stop)
+
+    assert read_metric("fraud_score_count", model_role="challenger") == scores_before
 
 
 @pytest.mark.parametrize(
@@ -367,8 +401,11 @@ def test_run_malformed_event_goes_to_dlq_unchanged_and_scoring_goes_on(
     for offset, message in enumerate(world.messages):
         message._offset = offset
 
+    letters_before = read_metric("dlq_total")
+
     world.start().run(world.stop)
 
+    assert read_metric("dlq_total") == letters_before + 1
     (letter,) = world.sent_to("transactions.dlq")
     headers = dict(letter["headers"])
     assert (letter["key"], letter["value"]) == (b"key", body)

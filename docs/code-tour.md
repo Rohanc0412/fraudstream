@@ -35,6 +35,10 @@ Purpose: map each concept to the file and function that implements it.
 | Approve, review or decline | `serving/model_router.py` | `decide` | Thresholds of the model that scored |
 | Model hot swap | `registry/model_loader.py` | `LiveModelWatcher` | Polls aliases in a thread, swaps both at once |
 | Scorer metrics | `monitoring/metrics.py` | `serve_scorer_metrics` | Prometheus client over HTTP |
+| Latency histogram | `monitoring/metrics.py` | `observe_decision_latency` | Now minus the header `sent_at` |
+| Consumer lag | `observability/grafana/dashboards/scoring.json` | Panel "Consumer lag" | End offset minus committed offset |
+| Dashboard as code | `observability/grafana/provisioning/dashboards/fraudstream.yml` | `providers` | Grafana loads the files in Git |
+| Dashboard queries tested | `tests/integration/test_prometheus_metrics.py` | `test_dashboard_queries_*` | Runs each query during a replay |
 | Crash at every step | `tests/unit/streaming/test_scoring_consumer.py` | `test_run_crash_*` | Stops before and after each write |
 | Killed container | `tests/integration/test_scoring_consumer.py` | `test_killed_scorer_*` | `docker kill` during a replay |
 | Scorer image | `deploy/docker/scorer.Dockerfile` | `build` stage | Only the packages the scorer imports |

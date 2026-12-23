@@ -15,4 +15,4 @@ scrape_configs:
   # Down until `make scorer`.
   - job_name: scorer
     static_configs:
-      - targets: [scorer:8001]
+      - targets: [scorer:8000]

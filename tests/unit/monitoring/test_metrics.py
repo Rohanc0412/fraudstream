@@ -11,6 +11,15 @@ from prometheus_client import REGISTRY
 from fraudstream.monitoring import metrics
 from fraudstream.monitoring.metrics import observe_decision_latency, read_wall_clock_ns
 
+METRIC_NAMES = {
+    "event_to_decision_seconds",
+    "fraud_score",
+    "decisions_total",
+    "scoring_errors_total",
+    "dlq_total",
+    "duplicates_skipped_total",
+}
+
 
 @pytest.mark.unit
 def test_read_wall_clock_ns_returns_current_time() -> None:
@@ -23,7 +32,7 @@ def test_read_wall_clock_ns_returns_current_time() -> None:
 
 def read_latency(statistic: str) -> float:
     """Read the count or sum of the latency histogram."""
-    value = REGISTRY.get_sample_value(f"fraudstream_decision_latency_seconds_{statistic}")
+    value = REGISTRY.get_sample_value(f"event_to_decision_seconds_{statistic}")
     assert value is not None
     return value
 
@@ -62,4 +71,31 @@ def test_serve_scorer_metrics_answers_on_configured_port(tmp_path: Path) -> None
     metrics.serve_scorer_metrics(path)
 
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as response:
-        assert b"fraudstream_decisions_total" in response.read()
+        body = response.read().decode()
+    served = {line.split()[2] for line in body.splitlines() if line.startswith("# TYPE")}
+    assert served >= METRIC_NAMES
+
+
+@pytest.mark.unit
+def test_latency_buckets_run_from_5_ms_to_30_s() -> None:
+    buckets = [
+        float(sample.labels["le"])
+        for metric in metrics.EVENT_TO_DECISION_SECONDS.collect()
+        for sample in metric.samples
+        if sample.name.endswith("_bucket")
+    ]
+
+    up_to_1_s = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1]
+    assert buckets == [*up_to_1_s, 2.5, 5, 10, 30, float("inf")]
+
+
+@pytest.mark.unit
+def test_scoring_errors_start_at_zero_for_every_kind() -> None:
+    kinds = {
+        sample.labels["kind"]
+        for metric in metrics.SCORING_ERRORS.collect()
+        for sample in metric.samples
+        if sample.name == "scoring_errors_total"
+    }
+
+    assert kinds == {"shadow_scoring", "challenger_load", "model_refresh"}

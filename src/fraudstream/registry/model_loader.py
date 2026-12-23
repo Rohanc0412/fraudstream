@@ -18,6 +18,7 @@ from mlflow import MlflowClient
 from fraudstream.exceptions import ModelRegistryError
 from fraudstream.features.feature_engineering import select_model_inputs
 from fraudstream.logging_config import get_logger
+from fraudstream.monitoring.metrics import CHALLENGER_LOAD, MODEL_REFRESH, SCORING_ERRORS
 from fraudstream.registry.model_aliases import CHALLENGER, CHAMPION, ModelAliases
 
 DECLINE_THRESHOLD_TAG = "decline_threshold"
@@ -143,6 +144,7 @@ class LiveModelWatcher:
             try:
                 challenger = self._find_or_load(challenger_version)
             except Exception:  # Any broken model file or tag; the champion can still score.
+                SCORING_ERRORS.labels(CHALLENGER_LOAD).inc()
                 self._logger.exception(
                     "cannot load challenger", extra={"model_version": challenger_version}
                 )
@@ -168,6 +170,7 @@ class LiveModelWatcher:
             try:
                 self.refresh()
             except Exception:  # Scoring goes on with the current models while MLflow is away.
+                SCORING_ERRORS.labels(MODEL_REFRESH).inc()
                 self._logger.exception("cannot refresh models")
 
     def _find_or_load(self, version: str) -> LoadedModel:

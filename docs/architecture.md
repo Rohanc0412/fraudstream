@@ -93,13 +93,35 @@ is safe to repeat ([ADR-0031](decisions.md)).
 | Model choice | Challenger if `int(sha256(trans_num), 16) % 100 < canary_pct`, else champion |
 | No challenger | The champion scores everything, and shadow mode does nothing |
 | Shadow mode | If `rollout:shadow` is `on`, the challenger also scores every event, also those it decides as canary. The result goes only to `shadow_scores` |
-| Challenger fails in shadow mode | Logged and counted in `fraudstream_shadow_failures_total`; the decision stands and the event has no shadow row |
+| Challenger fails in shadow mode | Logged and counted in `scoring_errors_total{kind="shadow_scoring"}`; the decision stands and the event has no shadow row |
 | Rollout controls | Read from Redis every 100 scored events (`controls_refresh_events` in `config/rollout.yaml`) and at the first event after a start |
 | Decision | `decline` from `decline_threshold` upwards, `review` from `review_threshold` upwards, else `approve`; both are tags of the model version |
 | New models | A background thread reads the aliases every 30 s (`alias_poll_seconds` in `config/model.yaml`) and swaps the models without a restart |
 | Invalid messages | The original key, body and headers go to `transactions.dlq`, with the reason in the header `error` |
 | Invalid and too large | If that does not fit into Kafka's size limit: the first 10,000 bytes, `error` and the headers `source_topic`, `source_partition`, `source_offset` and `source_bytes` |
-| Metrics | Port 8001, path `/metrics`: decisions, duplicates, dead letters, shadow failures and latency from `sent_at` |
+| Metrics | Port 8000, path `/metrics`; see [Metrics](#metrics) |
+
+## Metrics
+
+Prometheus scrapes the scorer and Redpanda every 15 s. Every metric of the scorer is defined in
+`src/fraudstream/monitoring/metrics.py`.
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `event_to_decision_seconds` | Histogram, 5 ms to 30 s | Wall-clock time from the header `sent_at` until the decision is stored and published |
+| `fraud_score` | Histogram by `model_role` | Score behind each decision, without shadow scores |
+| `decisions_total` | Counter by `decision`, `model_role`, `model_version` | Decisions |
+| `scoring_errors_total` | Counter by `kind` | Errors that the scorer survived |
+| `dlq_total` | Counter | Messages sent to `transactions.dlq` |
+| `duplicates_skipped_total` | Counter | Transactions that were already processed |
+
+The kinds of error are `shadow_scoring` (the challenger failed in shadow mode), `challenger_load` (it
+could not be loaded) and `model_refresh` (the aliases or the champion could not be read). Any other
+error stops the scorer, so it shows as a target that is down and as growing lag.
+
+The Grafana dashboard Scoring shows latency (p99 and p50), consumer lag, decisions by type and the
+error rate. Its file is `observability/grafana/dashboards/scoring.json`. The lag is the end offset of
+each partition minus the offset that the group `fraudstream-scorer` has committed, both from Redpanda.
 
 ## Components
 
@@ -125,6 +147,7 @@ is safe to repeat ([ADR-0031](decisions.md)).
 | Scoring consumer | `src/fraudstream/streaming/scoring_consumer.py` | Built |
 | Model routing | `src/fraudstream/serving/model_router.py` | Built; no stage writes the rollout keys yet |
 | Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer |
+| Dashboard | `observability/grafana/dashboards/scoring.json` | Built |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
 | Local services | `docker-compose.yml` | Built |
@@ -146,9 +169,9 @@ only.
 | Postgres | Databases `fraud` and `mlflow` | `postgres:5432` | `postgres-data` |
 | MLflow | Tracking server, model registry and artifact proxy | `mlflow:5000` | `mlflow-artifacts` |
 | Prefect | Pipeline scheduling and run history | `prefect:4200` | `prefect-data` |
-| Scorer | Scoring consumer, metrics on port 8001 | `scorer:8001` | None |
+| Scorer | Scoring consumer, metrics on port 8000 | `scorer:8000` | None |
 | Prometheus | Scrapes itself, Redpanda and the scorer | `prometheus:9090` | `prometheus-data` |
-| Grafana | Dashboards, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
+| Grafana | Dashboards from Git, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
 
 ## Redis keys
 

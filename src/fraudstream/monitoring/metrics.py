@@ -17,24 +17,39 @@ NANOSECONDS_PER_SECOND = 1e9
 # Digits of a time in nanoseconds until the year 2286; anything longer is not a time.
 MAX_NS_DIGITS = 19
 
-DECISIONS_MADE = Counter(
-    "fraudstream_decisions", "Scored transactions.", ["decision", "model_role"]
-)
-DUPLICATES_SKIPPED = Counter(
-    "fraudstream_duplicates_skipped", "Transactions skipped because they were already processed."
-)
-SHADOW_FAILURES = Counter(
-    "fraudstream_shadow_failures",
-    "Transactions that the challenger could not score in shadow mode.",
-)
-DEAD_LETTERS = Counter(
-    "fraudstream_dead_letters", "Messages that failed validation and went to the DLQ."
-)
-DECISION_LATENCY = Histogram(
-    "fraudstream_decision_latency_seconds",
+# Values of the label kind of SCORING_ERRORS.
+SHADOW_SCORING = "shadow_scoring"
+CHALLENGER_LOAD = "challenger_load"
+MODEL_REFRESH = "model_refresh"
+
+EVENT_TO_DECISION_SECONDS = Histogram(
+    "event_to_decision_seconds",
     "Wall-clock time from sending a transaction until its decision is stored and published.",
-    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 60, 300),
+    # Above 1 s for replays at full speed, where most of the time is spent in the queue.
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30),
 )
+FRAUD_SCORE = Histogram(
+    "fraud_score",
+    "Fraud probability behind each decision; scores from shadow mode are not included.",
+    ["model_role"],
+    # Finer near 0, where most transactions are.
+    buckets=(0.01, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1),
+)
+DECISIONS_MADE = Counter(
+    "decisions_total", "Scored transactions.", ["decision", "model_role", "model_version"]
+)
+SCORING_ERRORS = Counter(
+    "scoring_errors_total",
+    "Errors that the scorer survived. Any other error stops it, which resets every counter.",
+    ["kind"],
+)
+DEAD_LETTERS = Counter("dlq_total", "Messages that failed validation and went to the DLQ.")
+DUPLICATES_SKIPPED = Counter(
+    "duplicates_skipped_total", "Transactions skipped because they were already processed."
+)
+# Starts every kind at 0, or Prometheus would miss the increase from nothing to the first error.
+for _kind in (SHADOW_SCORING, CHALLENGER_LOAD, MODEL_REFRESH):
+    SCORING_ERRORS.labels(_kind)
 
 
 def read_wall_clock_ns() -> int:
@@ -57,7 +72,7 @@ def observe_decision_latency(sent_at: str | bytes | None) -> None:
         return
     elapsed_ns = read_wall_clock_ns() - int(sent_at)
     # The clocks of two machines can differ by more than the latency.
-    DECISION_LATENCY.observe(max(elapsed_ns, 0) / NANOSECONDS_PER_SECOND)
+    EVENT_TO_DECISION_SECONDS.observe(max(elapsed_ns, 0) / NANOSECONDS_PER_SECOND)
 
 
 def serve_scorer_metrics(path: Path = MONITORING_CONFIG_PATH) -> None:

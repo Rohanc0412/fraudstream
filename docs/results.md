@@ -242,3 +242,17 @@ With the 1h window set to 3,500 s in the scorer only, the comparison fails as it
 
 In 49 of the 5,000 rows, the card has an earlier transaction between 3,500 and 3,600 seconds ago, so
 the test finds every row that the wrong window can change. Both tests together take about 1.5 minutes.
+
+## Metrics during a replay
+
+Measured on 2026-12-23 on the same machine. Single run: 1,500 transactions of the test fixture sent
+over 45 s, about 33 per second, to a separate scorer container with a small test model (20 trees).
+The values come from the dashboard's queries over the last 30 s, with a scrape every second.
+
+| Measurement | Value |
+| --- | --- |
+| p50 from sending to decision | 22 ms |
+| p99 from sending to decision | 50 ms |
+| Consumer lag when the last transaction was sent | 2 |
+
+Both percentiles are interpolated within a histogram bucket (10-25 ms and 25-50 ms).
