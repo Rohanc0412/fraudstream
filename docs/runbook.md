@@ -30,6 +30,9 @@ Run `make help` for the full list.
 | `make down` | Stop the local services and keep their data |
 | `make verify-stack` | Run every check that needs running services |
 | `make verify-t17` | Compare the scorer's features with the batch builder's |
+| `make verify-t18` | Check the metrics, the Prometheus targets and the dashboard |
+| `curl http://127.0.0.1:8000/metrics` | Read the scorer's metrics |
+| `docker compose restart prometheus` | Apply a change to `prometheus.yml` |
 | `uv run pytest -q -m integration` | Run the tests that need `make up`; plain `pytest` leaves them out |
 | `docker compose logs <service>` | Read the logs of one service |
 | `docker compose build mlflow` | Rebuild the MLflow image after `uv.lock` changes |
@@ -82,6 +85,11 @@ a restart. Both need a version with the alias `challenger`.
 
 Shadow mode needs the table `shadow_scores`: run `make migrate` before `make scorer`.
 
+The dashboard is at <http://127.0.0.1:3000/d/fraudstream-scoring>; log in with the Grafana user from
+`.env`. To change it, edit `observability/grafana/dashboards/scoring.json`. Grafana loads the file
+again within seconds, and does not save changes made in the browser. The state of each scrape target
+is at <http://127.0.0.1:9090/targets>.
+
 To read why messages were rejected, run `docker compose exec redpanda rpk topic consume
 transactions.dlq --offset start:end`. The header `error` has the reason. After a crash without a
 clean stop, scoring pauses for up to 45 s, until Kafka gives up on the dead group member.
@@ -126,8 +134,8 @@ The services listen on 127.0.0.1 only.
 | 5000 | MLflow |
 | 5432 | Postgres |
 | 6379 | Redis |
-| 8000 | `make docs-serve` |
-| 8001 | Scorer metrics, inside the Compose network only |
+| 8000 | Scorer metrics, at `/metrics` |
+| 8001 | `make docs-serve` |
 | 9090 | Prometheus |
 | 9092 | Redpanda (Kafka API) |
 
@@ -168,6 +176,10 @@ The services listen on 127.0.0.1 only.
 | `ConfigurationError` naming `controls_refresh_events` | Not a whole number from 1 | Fix `config/rollout.yaml` |
 | `shadow_scores` stays empty | No challenger, or shadow mode is off | Set the alias and the key |
 | Scorer logs `cannot score in shadow` | The challenger is broken | Turn shadow mode off; decisions go on |
+| Target `scorer` is down | The scorer is stopped or restarts in a loop | Run `make scorer`, read its log |
+| Target `scorer` is down, but the scorer is healthy | Prometheus has an old configuration | `docker compose restart prometheus` |
+| p99 latency stays at 30 s | It is 30 s or more, the end of the last bucket | Look at the consumer lag |
+| Latency is empty during a replay | All its transactions were processed before | Replay other days |
 | Scorer logs `cannot refresh models` | MLflow is away, or the champion is broken | Fix it; old models score on |
 | Scorer logs `cannot load challenger` | A tag or the model file is missing | Move the alias; the champion scores |
 | Prefect cannot connect to port 4200 | Prefect is not running | Run `make up`, or add `--offline` |

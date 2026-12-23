@@ -107,6 +107,8 @@ services:
       GRAFANA_URL: http://grafana:3000
       # Settings requires a value, but only ingestion uses it, so the real one stays out of here.
       CARD_ID_SALT: not-used-by-the-scorer
+    ports:
+      - "127.0.0.1:8000:8000"
     # Any error stops the scorer before it commits; a restart then retries the same event.
     restart: unless-stopped
     depends_on:
@@ -125,7 +127,7 @@ services:
         - CMD
         - python
         - -c
-        - import urllib.request as r; r.urlopen('http://127.0.0.1:8001/metrics', timeout=4)
+        - import urllib.request as r; r.urlopen('http://127.0.0.1:8000/metrics', timeout=4)
 
   prefect:
     image: prefecthq/prefect:3.9.8-python3.12
@@ -167,6 +169,7 @@ services:
       - "127.0.0.1:3000:3000"
     volumes:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     healthcheck:
       <<: *healthcheck

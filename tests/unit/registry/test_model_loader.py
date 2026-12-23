@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from mlflow import MlflowClient
+from prometheus_client import REGISTRY
 
 from fraudstream.exceptions import ModelRegistryError
 from fraudstream.features.batch_feature_builder import compute_feature_table
@@ -26,6 +27,13 @@ from fraudstream.registry.model_loader import (
 from fraudstream.training.train_baseline import fit_model
 
 MODEL_NAME = "loader-test"
+
+
+def count_errors(kind: str) -> float:
+    """Read how many errors of a kind this process has counted."""
+    value = REGISTRY.get_sample_value("scoring_errors_total", {"kind": kind})
+    assert value is not None
+    return value
 
 
 class Registered(NamedTuple):
@@ -128,11 +136,13 @@ def test_refresh_broken_challenger_still_swaps_champion(
 ) -> None:
     aliases.promote("2")
     aliases.set_challenger("3")
+    errors_before = count_errors("challenger_load")
 
     watcher.refresh()
 
     assert watcher.models.champion.version == "2"
     assert watcher.models.challenger is None
+    assert count_errors("challenger_load") == errors_before + 1
 
 
 @pytest.mark.unit
@@ -153,6 +163,7 @@ def test_run_failing_refresh_tries_again(
     watcher: LiveModelWatcher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stop = Event()
+    errors_before = count_errors("model_refresh")
     refresh = Mock(side_effect=chain([OSError("no MLflow")], repeat(None)))
     monkeypatch.setattr(watcher, "refresh", refresh)
     thread = Thread(target=watcher.run, args=(0.001, stop), daemon=True)
@@ -165,3 +176,4 @@ def test_run_failing_refresh_tries_again(
     thread.join(5)
 
     assert not thread.is_alive()
+    assert count_errors("model_refresh") == errors_before + 1

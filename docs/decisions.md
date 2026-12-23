@@ -972,3 +972,45 @@ The test uses the first Redis database without keys, from 14 downwards, and dele
 - A run against an old image compares old code; `make verify-t17` builds the image first.
 - An error in the shared feature code changes both sides equally and stays hidden here. The unit tests
   of `feature_engineering.py` cover that.
+
+## ADR-0035: Consumer lag from Redpanda's offsets, only survived errors counted
+
+### Context
+
+The dashboard needs p99 latency, consumer lag, decisions by type and an error rate. The lag matters
+most while the scorer is down. The scorer stops at any error it cannot handle and restarts, which
+sets its counters back to 0 before Prometheus can read them.
+
+### Decision
+
+The lag is a PromQL expression over two metrics that Redpanda exports by default: the end offset of
+each partition minus the committed offset of the group. A partition without a commit counts in full.
+
+`scoring_errors_total` counts only errors that the scorer survives. A fatal error shows as a target
+that is down and as growing lag.
+
+The latency histogram has buckets from 5 ms to 30 s. Those above 1 s are for replays at full speed,
+where events wait in the queue. The scorer serves its metrics on port 8000 of the
+host too, so `make docs-serve` moved to 8001.
+
+`make verify-t18` takes the queries from the dashboard file and runs them during a replay, on a scorer
+and a Prometheus container of its own.
+
+### Alternatives considered
+
+- Lag measured by the scorer: no broker metrics needed, but it is missing while the scorer is down.
+- Redpanda's own lag metric: a simpler query, but it needs a cluster setting and is updated only every
+  60 s by default.
+- Counting fatal errors before the exit: the process ends before the next scrape, so the counter would
+  stay at 0 and look healthy.
+- A test replay through the real scorer: no extra containers, but test data would reach the real
+  topics, tables and graphs.
+
+### Consequences
+
+- A latency above 30 s shows as 30 s. At the measured 145 events per second, a replay at full speed
+  reaches that after about 4,350 waiting events.
+- The lag is up to one scrape (15 s) old. It counts offsets, so messages that retention has deleted
+  would still count for a partition without a commit.
+- `prometheus.yml` is read at start only, so a change needs `docker compose restart prometheus`.
+- `make verify-t18` needs a champion, because it also checks the real scorer.
