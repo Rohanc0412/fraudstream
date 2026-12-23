@@ -30,9 +30,22 @@ def create_selected_store_client() -> MlflowClient:
     """Create an MLflow client for the store that this process has selected.
 
     Returns:
-        A client for the store of the last select_experiment or select_offline_experiment call.
+        A client for the store of the last select_* call.
     """
     return MlflowClient()
+
+
+def select_server(settings: Settings) -> MlflowClient:
+    """Point this process at the configured MLflow server, without needing an experiment.
+
+    Args:
+        settings: Connection settings.
+
+    Returns:
+        A client for the server, which mlflow's own functions now use too.
+    """
+    _select_store(settings.mlflow_tracking_uri)
+    return create_selected_store_client()
 
 
 def select_experiment(name: str, tracking_uri: str, artifact_uri: str | None = None) -> str:
@@ -49,8 +62,7 @@ def select_experiment(name: str, tracking_uri: str, artifact_uri: str | None = N
     Raises:
         mlflow.exceptions.MlflowException: If the store cannot be reached.
     """
-    mlflow.set_tracking_uri(tracking_uri)
-    mlflow.set_registry_uri(tracking_uri)
+    _select_store(tracking_uri)
     experiment = mlflow.get_experiment_by_name(name)
     if experiment is not None:
         return str(experiment.experiment_id)
@@ -75,3 +87,8 @@ def select_offline_experiment(name: str, store_dir: Path) -> str:
         # The default would be a folder relative to wherever the process runs.
         artifact_uri=(store_dir / "artifacts").as_uri(),
     )
+
+
+def _select_store(uri: str) -> None:
+    mlflow.set_tracking_uri(uri)
+    mlflow.set_registry_uri(uri)

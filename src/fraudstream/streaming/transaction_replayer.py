@@ -29,14 +29,11 @@ from fraudstream.data.schemas import validate
 from fraudstream.data.time_split import DEFAULT_PROFILE, SPLIT_NAMES, split_by_time
 from fraudstream.exceptions import ConfigurationError, DataValidationError, EventDeliveryError
 from fraudstream.logging_config import get_logger
-from fraudstream.monitoring.metrics import read_wall_clock_ns
+from fraudstream.monitoring.metrics import MONITORING_CONFIG_PATH, read_wall_clock_ns
 from fraudstream.settings import Settings
-from fraudstream.streaming.topics import TRANSACTIONS, Topic, check_partition_count
+from fraudstream.streaming.topics import SENT_AT_HEADER, TRANSACTIONS, Topic, check_topic
 
-MONITORING_CONFIG_PATH = Path("config/monitoring.yaml")
 MAX_SPEED = "max"
-SENT_AT_HEADER = "sent_at"
-METADATA_TIMEOUT_SECONDS = 10
 # Longest single wait for Kafka, so that Ctrl+C works during a long pause between events.
 MAX_POLL_SECONDS = 1.0
 
@@ -133,24 +130,6 @@ def build_events(transactions: pd.DataFrame) -> Iterator[TransactionEvent]:
     columns = list(TransactionEvent.model_fields)
     for row in transactions[columns].itertuples(index=False, name=None):
         yield TransactionEvent.model_validate(dict(zip(columns, row, strict=True)))
-
-
-def check_topic(producer: Producer, topic: Topic) -> None:
-    """Stop before anything is sent if the topic is not set up.
-
-    Without this check, the broker would create a missing topic itself, with a single partition.
-
-    Args:
-        producer: Client for the broker.
-        topic: Topic to look up.
-
-    Raises:
-        ConfigurationError: If the topic is missing or has another number of partitions.
-        confluent_kafka.KafkaException: If the broker cannot be reached.
-    """
-    # Lists every topic, because asking for a missing one by name would create it.
-    found = producer.list_topics(timeout=METADATA_TIMEOUT_SECONDS).topics.get(topic.name)
-    check_partition_count(topic, 0 if found is None else len(found.partitions))
 
 
 def publish_events(

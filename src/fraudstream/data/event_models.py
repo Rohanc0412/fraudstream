@@ -1,12 +1,13 @@
 """Define the messages on the Kafka topics: the only home of event shapes.
 
 The replayer builds a TransactionEvent for every message it sends, and the scoring consumer parses
-messages with the same model. It upholds two rules: the label never reaches the stream, and neither
-does a raw card number. Whole tables are validated by schemas.py instead.
+messages with the same model and answers with a DecisionEvent. It upholds two rules: the label never
+reaches the stream, and neither does a raw card number. Whole tables are validated by schemas.py
+instead.
 """
 
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -20,6 +21,9 @@ from fraudstream.data.schemas import (
 
 # The form that ingest.compute_card_id gives; a card number is shorter and does not match.
 CARD_ID_PATTERN = r"^[0-9a-f]{64}$"
+# trans_num goes into a Redis key and a Postgres index, which fail on NUL characters and very long
+# text. Such an event must be invalid here, or the scorer would stop at it on every retry.
+TRANS_NUM_PATTERN = r"^[0-9A-Za-z_-]{1,64}$"
 CATEGORIES = frozenset(load_categories())
 
 
@@ -31,8 +35,15 @@ def to_utc(ts: datetime) -> datetime:
 
     Returns:
         The same moment in UTC.
+
+    Raises:
+        ValueError: If that moment is outside the years 1 to 9999.
     """
-    return ts.astimezone(UTC)
+    try:
+        return ts.astimezone(UTC)
+    except OverflowError as error:
+        # Pydantic reports only ValueError as a validation error.
+        raise ValueError("time is out of range in UTC") from error
 
 
 def check_category(category: str) -> str:
@@ -52,6 +63,9 @@ def check_category(category: str) -> str:
     return category
 
 
+type Decision = Literal["approve", "review", "decline"]
+
+EventTime = Annotated[AwareDatetime, AfterValidator(to_utc)]
 Latitude = Annotated[float, Field(ge=LATITUDE_RANGE["min_value"], le=LATITUDE_RANGE["max_value"])]
 Longitude = Annotated[
     float, Field(ge=LONGITUDE_RANGE["min_value"], le=LONGITUDE_RANGE["max_value"])
@@ -68,9 +82,9 @@ class TransactionEvent(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
-    trans_num: str = Field(min_length=1)
+    trans_num: str = Field(pattern=TRANS_NUM_PATTERN)
     card_id: str = Field(pattern=CARD_ID_PATTERN)
-    ts: Annotated[AwareDatetime, AfterValidator(to_utc)]
+    ts: EventTime
     amt: float = Field(ge=AMOUNT_RANGE["min_value"], le=AMOUNT_RANGE["max_value"])
     category: Annotated[str, AfterValidator(check_category)]
     merchant: str
@@ -86,3 +100,27 @@ class TransactionEvent(BaseModel):
     dob: str = Field(pattern=BIRTH_DATE_PATTERN)
     job: str
     unix_time: int
+
+
+class DecisionEvent(BaseModel):
+    """The scorer's answer to one transaction: a row of the decisions table and its message.
+
+    Attributes:
+        trans_num: ID of the transaction.
+        ts: Event time of the transaction, not of the scoring.
+        features: Output of compute_features that the model scored.
+        score: Fraud probability.
+        decision: What the thresholds of the model version make of the score.
+        model_version: Number of the version in the registry.
+        model_role: Alias through which the version was live, champion or challenger.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    trans_num: str
+    ts: EventTime
+    features: dict[str, float | str]
+    score: float
+    decision: Decision
+    model_version: str
+    model_role: str

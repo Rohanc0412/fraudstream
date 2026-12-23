@@ -17,7 +17,6 @@ from fraudstream.streaming import transaction_replayer
 from fraudstream.streaming.topics import TRANSACTIONS
 from fraudstream.streaming.transaction_replayer import (
     build_events,
-    check_topic,
     load_label_delay,
     parse_speed,
     publish_events,
@@ -148,19 +147,6 @@ def test_publish_events_failed_delivery_stops_and_raises(day: pd.DataFrame) -> N
         publish_events(build_events(day), producer, TRANSACTIONS, speed=None)
 
     assert len(producer.messages) == 1
-
-
-@pytest.mark.parametrize("partition_count", [None, 1])
-def test_check_topic_missing_or_wrong_topic_raises(partition_count: int | None) -> None:
-    found = (
-        {}
-        if partition_count is None
-        else {TRANSACTIONS.name: SimpleNamespace(partitions=dict.fromkeys(range(partition_count)))}
-    )
-    producer = SimpleNamespace(list_topics=lambda timeout: SimpleNamespace(topics=found))  # noqa: ARG005
-
-    with pytest.raises(ConfigurationError, match="make topics"):
-        check_topic(producer, TRANSACTIONS)
 
 
 @pytest.mark.parametrize(("text", "speed"), [("max", None), ("600", 600.0), ("0.5", 0.5)])

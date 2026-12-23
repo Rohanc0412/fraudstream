@@ -8,7 +8,8 @@ This is the target design. Ingestion, table validation, the time split, baseline
 services, client factories, settings, logging and the event-time clock exist today. The features
 from card history and the stores for card state exist too. The batch feature builder uses them to
 write the feature table. The transaction replayer sends the `replay` split to Kafka and stores its
-labels in Postgres; nothing reads either of them yet. The training pipeline reads that table,
+labels in Postgres; nothing reads the labels yet. The scoring consumer reads the transactions and
+writes a decision for each. The training pipeline reads that table,
 registers a model version and makes it the champion if it passes the promotion gate. Baseline
 training logs a run to MLflow for comparison and registers nothing.
 
@@ -26,6 +27,7 @@ flowchart LR
     registry[MLflow registry] -->|champion, challenger| scorer
     scorer -->|decision rows| postgres[(Postgres)]
     scorer -->|decisions topic| console[Console API]
+    scorer -->|invalid messages| dlq[transactions.dlq]
     postgres --> drift[Drift detection]
     drift -->|retrain| training[Training pipeline]
     training -->|promotion gate| registry
@@ -69,6 +71,32 @@ The MLflow run gets the tags `gate_result` (`passed`, `rejected` or `bootstrap`)
 `gate_champion_version`. Without a champion, the first registered version becomes champion. If that
 is the new version itself, the result is `bootstrap` and nothing is compared.
 
+## Scoring consumer
+
+One process handles one event at a time, in this order:
+
+```mermaid
+flowchart LR
+    validate --> dedupe[skip if processed] --> state[read card state] --> features[compute features]
+    features --> pick[pick model] --> score --> row[insert decision] --> message[send to decisions]
+    message --> redis[update state and mark processed] --> clock[advance clock] --> commit[commit offset]
+    validate -->|invalid| dlq[send to transactions.dlq] --> commit
+    dedupe -->|processed| commit
+```
+
+The offset is committed last, so a crash at any point leads to a retry of the same event. Every step
+is safe to repeat ([ADR-0031](decisions.md)).
+
+| Topic | Rule |
+| --- | --- |
+| Model choice | Challenger if `int(sha256(trans_num), 16) % 100 < canary_pct`, else champion |
+| No challenger | The champion scores everything |
+| Decision | `decline` from `decline_threshold` upwards, `review` from `review_threshold` upwards, else `approve`; both are tags of the model version |
+| New models | A background thread reads the aliases every 30 s (`alias_poll_seconds` in `config/model.yaml`) and swaps the models without a restart |
+| Invalid messages | The original key, body and headers go to `transactions.dlq`, with the reason in the header `error` |
+| Invalid and too large | If that does not fit into Kafka's size limit: the first 10,000 bytes, `error` and the headers `source_topic`, `source_partition`, `source_offset` and `source_bytes` |
+| Metrics | Port 8001, path `/metrics`: decisions, duplicates, dead letters and latency from `sent_at` |
+
 ## Components
 
 | Component | Code | Status |
@@ -77,7 +105,7 @@ is the new version itself, the result is `bootstrap` and nothing is compared.
 | Table validation | `src/fraudstream/data/schemas.py` | Built |
 | Time split | `src/fraudstream/data/time_split.py` | Built |
 | Feature logic | `src/fraudstream/features/feature_engineering.py` | Built |
-| Card state stores | `src/fraudstream/features/state_store.py` | Built; only the batch builder uses one |
+| Card state stores | `src/fraudstream/features/state_store.py` | Built; Redis for the scorer, memory for the batch builder |
 | Batch feature builder | `src/fraudstream/features/batch_feature_builder.py` | Built |
 | Baseline training | `src/fraudstream/training/train_baseline.py` | Built |
 | Hyperparameter search | `src/fraudstream/training/hyperparameter_tuning.py` | Built |
@@ -86,11 +114,13 @@ is the new version itself, the result is `bootstrap` and nothing is compared.
 | Threshold choice | `src/fraudstream/training/thresholds.py` | Built |
 | Promotion gate | `src/fraudstream/training/promotion_gate.py` | Built |
 | Model aliases | `src/fraudstream/registry/model_aliases.py` | Built; no stage sets `challenger` yet |
-| Model loading | `src/fraudstream/registry/model_loader.py` | Built; only the gate uses it |
-| Event models | `src/fraudstream/data/event_models.py` | Built; `TransactionEvent` only |
+| Model loading | `src/fraudstream/registry/model_loader.py` | Built; also follows the aliases for the scorer |
+| Event models | `src/fraudstream/data/event_models.py` | Built |
 | Topics | `src/fraudstream/streaming/topics.py` | Built |
 | Transaction replayer | `src/fraudstream/streaming/transaction_replayer.py` | Built |
-| Metrics | `src/fraudstream/monitoring/metrics.py` | Only the wall-clock read for latency |
+| Scoring consumer | `src/fraudstream/streaming/scoring_consumer.py` | Built |
+| Model routing | `src/fraudstream/serving/model_router.py` | Built; no stage writes `canary_pct` yet |
+| Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
 | Local services | `docker-compose.yml` | Built |
@@ -101,8 +131,9 @@ is the new version itself, the result is `bootstrap` and nothing is compared.
 
 ## Local services
 
-`make up` starts these containers. They reach each other by service name; programs on the host use
-the published ports, which are open on 127.0.0.1 only.
+`make up` starts these containers, except the scorer, which `make scorer` starts. They reach each
+other by service name; programs on the host use the published ports, which are open on 127.0.0.1
+only.
 
 | Service | Role | Address for containers | Data volume |
 | --- | --- | --- | --- |
@@ -111,7 +142,8 @@ the published ports, which are open on 127.0.0.1 only.
 | Postgres | Databases `fraud` and `mlflow` | `postgres:5432` | `postgres-data` |
 | MLflow | Tracking server, model registry and artifact proxy | `mlflow:5000` | `mlflow-artifacts` |
 | Prefect | Pipeline scheduling and run history | `prefect:4200` | `prefect-data` |
-| Prometheus | Scrapes itself and Redpanda | `prometheus:9090` | `prometheus-data` |
+| Scorer | Scoring consumer, metrics on port 8001 | `scorer:8001` | None |
+| Prometheus | Scrapes itself, Redpanda and the scorer | `prometheus:9090` | `prometheus-data` |
 | Grafana | Dashboards, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
 
 ## Redis keys
@@ -119,15 +151,18 @@ the published ports, which are open on 127.0.0.1 only.
 | Key | Value | Expiry |
 | --- | --- | --- |
 | `card:{card_id}` | `CardState` of the card as JSON | 8 days after its last update |
+| `processed:{trans_num}` | `1` once the card state includes the transaction | 14 days |
+| `canary_pct` | Whole number from 0 to 100; missing means 0 | None |
 
 ## Topics, tables and aliases
 
 | Name | Kind | Use |
 | --- | --- | --- |
 | `transactions` | Kafka topic, 6 partitions | Replayed card transactions, keyed by `card_id` |
-| `decisions` | Kafka topic, 6 partitions | Scored decisions; nothing writes them yet |
-| `transactions.dlq` | Kafka topic, 1 partition | Messages that fail validation; nothing writes them yet |
+| `decisions` | Kafka topic, 6 partitions | One message per decision, keyed by `card_id`; repeated after some crashes |
+| `transactions.dlq` | Kafka topic, 1 partition | Messages that fail validation |
 | `labels` | Postgres table | Fraud label of each replayed transaction |
+| `decisions` | Postgres table | One decision per transaction |
 | `schema_migrations` | Postgres table | Names of the migrations that have run |
 | `fraud-scorer` | MLflow registered model | One version per training pipeline run |
 | `champion`, `challenger` | MLflow aliases | Live model and rollout candidate |
@@ -136,13 +171,28 @@ the published ports, which are open on 127.0.0.1 only.
 
 A message on `transactions` is a `TransactionEvent` as JSON. It has every column that ingestion
 writes, except `is_fraud`. `ts` is the event time in UTC. A message with an unknown field, such as
-`is_fraud`, or a `card_id` that is not a 64-character hash is invalid.
+`is_fraud`, or a `card_id` that is not a 64-character hash is invalid. `trans_num` has 1 to 64 ASCII
+letters, digits, `-` or `_`, so that Redis and Postgres can always store it.
 
 | Part | Value |
 | --- | --- |
 | Key | `card_id`, so all events of a card are in one partition, in `ts` order |
 | Value | `TransactionEvent` as JSON |
 | Header `sent_at` | Wall-clock time of sending in nanoseconds, as text; for latency only |
+
+## Decisions table
+
+A message on `decisions` is a `DecisionEvent` as JSON, with the same fields.
+
+| Column | Meaning |
+| --- | --- |
+| `trans_num` | Primary key |
+| `ts` | Event time of the transaction |
+| `features` | Output of `compute_features` that the model scored, as JSONB |
+| `score` | Fraud probability |
+| `decision` | `approve`, `review` or `decline` |
+| `model_version` | Version of `fraud-scorer` that gave the score |
+| `model_role` | `champion` or `challenger` |
 
 ## Labels table
 

@@ -3,13 +3,14 @@
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 import fraudstream
 from fraudstream.exceptions import ConfigurationError
-from fraudstream.streaming.topics import TOPICS, Topic, create_topics
+from fraudstream.streaming.topics import TOPICS, TRANSACTIONS, Topic, check_topic, create_topics
 
 pytestmark = pytest.mark.unit
 
@@ -62,3 +63,16 @@ def test_create_topics_existing_topic_with_other_partitions_raises() -> None:
         pytest.raises(ConfigurationError, match="transactions has 1 partitions instead of 6"),
     ):
         create_topics([Topic("transactions", 6)])
+
+
+@pytest.mark.parametrize("partition_count", [None, 1])
+def test_check_topic_missing_or_wrong_topic_raises(partition_count: int | None) -> None:
+    found = (
+        {}
+        if partition_count is None
+        else {TRANSACTIONS.name: SimpleNamespace(partitions=dict.fromkeys(range(partition_count)))}
+    )
+    producer = SimpleNamespace(list_topics=lambda timeout: SimpleNamespace(topics=found))  # noqa: ARG005
+
+    with pytest.raises(ConfigurationError, match="make topics"):
+        check_topic(producer, TRANSACTIONS)

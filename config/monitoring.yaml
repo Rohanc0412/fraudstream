@@ -1,3 +1,6 @@
 # Fraud labels, which arrive as chargebacks some time after the transaction.
 labels:
   delay_days: 30 # Days of event time from a transaction until its label may be used
+# Prometheus metrics endpoints.
+metrics:
+  scorer_port: 8001 # Port on which the scoring consumer serves /metrics

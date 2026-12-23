@@ -1,0 +1,353 @@
+"""Tests for the scoring consumer, with Kafka and Postgres in memory and a fake Redis."""
+
+import json
+from collections import Counter
+from collections.abc import Callable
+from threading import Event
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+from confluent_kafka import KafkaError, KafkaException
+from fakeredis import FakeRedis
+
+from fraudstream.data.event_models import DecisionEvent
+from fraudstream.exceptions import EventDeliveryError
+from fraudstream.features.state_store import InMemoryStore, RedisStore, process
+from fraudstream.registry.model_loader import LiveModels, LoadedModel
+from fraudstream.sim_clock import SimClock
+from fraudstream.streaming import scoring_consumer
+from fraudstream.streaming.scoring_consumer import ScoringConsumer
+from fraudstream.streaming.transaction_replayer import build_events
+
+pytestmark = pytest.mark.unit
+
+EVENT_COUNT = 60
+
+
+class CrashError(Exception):
+    """Stands for the death of the process."""
+
+
+class FakeMessage:
+    """A Kafka message with the methods that the consumer uses."""
+
+    def __init__(self, value: bytes | None, key: bytes | None = b"card", offset: int = 0) -> None:
+        """Create a message with the header of the replayer."""
+        self._value, self._key, self._offset = value, key, offset
+
+    def error(self) -> None:
+        """No error."""
+
+    def value(self) -> bytes | None:
+        """Body."""
+        return self._value
+
+    def key(self) -> bytes | None:
+        """Key."""
+        return self._key
+
+    def headers(self) -> list[tuple[str, bytes]]:
+        """Headers."""
+        return [("sent_at", b"1")]
+
+    def topic(self) -> str:
+        """Topic."""
+        return "input"
+
+    def partition(self) -> int:
+        """Partition."""
+        return 0
+
+    def offset(self) -> int:
+        """Offset."""
+        return self._offset
+
+
+class AmountModel:
+    """Booster whose score is the amount divided by 1,000."""
+
+    def predict(self, rows: pd.DataFrame) -> np.ndarray:
+        """Score rows of model inputs."""
+        return np.minimum(rows["amt"].to_numpy() / 1_000, 1.0)
+
+
+class World:
+    """Everything that outlives the process: topics, committed offset, table and Redis."""
+
+    def __init__(self, messages: list[FakeMessage]) -> None:
+        """Start with a full input topic and nothing processed."""
+        self.messages = messages
+        self.committed = 0
+        self.table: dict[str, DecisionEvent] = {}
+        self.sent: list[dict[str, Any]] = []
+        self.redis = FakeRedis(decode_responses=True)
+        self.models = LiveModels(LoadedModel("1", AmountModel(), 0.5, 0.05), None)
+        self.steps: list[str] = []
+        self.crash_at: tuple[str, str, int] | None = None
+        self.delivery_error: KafkaError | None = None
+        self.clock = SimClock()
+        self.stop = Event()
+
+    def step(self, name: str, effect: Callable[[], None]) -> None:
+        """Do a step, or crash right before or after it at the chosen occurrence."""
+        self.steps.append(name)
+        occurrence = self.steps.count(name)
+        if self.crash_at == ("before", name, occurrence):
+            raise CrashError
+        effect()
+        if self.crash_at == ("after", name, occurrence):
+            raise CrashError
+
+    def write_decision(self, _connection: object, decision: DecisionEvent) -> DecisionEvent:
+        """Insert unless present, like the SQL."""
+        self.step("insert", lambda: self.table.setdefault(decision.trans_num, decision) and None)
+        return self.table[decision.trans_num]
+
+    def start(self) -> ScoringConsumer:
+        """Start a process that reads from the committed offset."""
+        self.clock = SimClock()
+        self.stop = Event()
+        position = self.committed
+        reports: list[Callable[..., None]] = []
+
+        def poll(_timeout: float) -> FakeMessage | None:
+            nonlocal position
+            if position == len(self.messages):
+                self.stop.set()
+                return None
+            position += 1
+            return self.messages[position - 1]
+
+        def commit(message: FakeMessage, asynchronous: bool) -> None:
+            assert not asynchronous
+            self.step("commit", lambda: setattr(self, "committed", message.offset() + 1))
+
+        def produce(topic: str, on_delivery: Callable[..., None], **message: Any) -> None:
+            def send() -> None:
+                self.sent.append(message | {"topic": topic})
+
+            self.step("publish", send)
+            reports.append(on_delivery)
+
+        def flush() -> None:
+            while reports:
+                reports.pop()(self.delivery_error, None)
+
+        return ScoringConsumer(
+            SimpleNamespace(poll=poll, commit=commit),
+            SimpleNamespace(produce=produce, flush=flush),
+            None,
+            self.redis,
+            SimpleNamespace(models=self.models),
+            self.clock,
+        )
+
+    def sent_to(self, topic: str) -> list[dict[str, Any]]:
+        """Messages on an output topic."""
+        return [message for message in self.sent if message["topic"] == topic]
+
+
+@pytest.fixture
+def day(clean: pd.DataFrame) -> pd.DataFrame:
+    """Transactions of a few cards, so that every card has a history."""
+    cards = clean["card_id"].unique()[:3]
+    return clean[clean["card_id"].isin(cards)].head(EVENT_COUNT)
+
+
+@pytest.fixture
+def world(day: pd.DataFrame, monkeypatch: pytest.MonkeyPatch) -> World:
+    """An input topic with the transactions."""
+    bodies = [event.model_dump_json().encode() for event in build_events(day)]
+    world = World([FakeMessage(body, offset=offset) for offset, body in enumerate(bodies)])
+    monkeypatch.setattr(scoring_consumer, "write_decision", world.write_decision)
+    put_processed = RedisStore.put_processed
+    monkeypatch.setattr(
+        RedisStore,
+        "put_processed",
+        lambda *arguments: world.step("state", lambda: put_processed(*arguments)),
+    )
+    return world
+
+
+def assert_everything_processed_once(world: World, day: pd.DataFrame) -> None:
+    """Check decisions, features and card states against a run without any failure."""
+    memory_store = InMemoryStore()
+    expected = {
+        event["trans_num"]: process(event, memory_store) for event in day.to_dict("records")
+    }
+    assert {key: decision.features for key, decision in world.table.items()} == expected
+    published = {json.loads(message["value"])["trans_num"] for message in world.sent}
+    assert published == set(expected)
+    store = RedisStore(world.redis)
+    for card_id, count in Counter(day["card_id"]).items():
+        assert store.get(card_id) == memory_store.get(card_id)
+        assert store.get(card_id).n_total == count
+    assert world.committed == len(world.messages)
+
+
+def test_run_processes_every_event_once(world: World, day: pd.DataFrame) -> None:
+    world.start().run(world.stop)
+
+    assert_everything_processed_once(world, day)
+    assert world.clock.now() == day["ts"].max()
+
+
+def test_run_follows_the_order_of_design_rule_1(world: World) -> None:
+    world.messages = world.messages[:1]
+
+    world.start().run(world.stop)
+
+    assert world.steps == ["insert", "publish", "state", "commit"]
+
+
+def test_run_decision_message_equals_row_and_is_keyed_by_card(
+    world: World, day: pd.DataFrame
+) -> None:
+    world.start().run(world.stop)
+
+    sent = world.sent_to("decisions")
+    rows = [DecisionEvent.model_validate_json(message["value"]) for message in sent]
+    assert rows == list(world.table.values())
+    assert [message["key"] for message in sent] == day["card_id"].tolist()
+    assert {row.decision for row in rows} <= {"approve", "review", "decline"}
+    for row, amount in zip(rows, day["amt"], strict=True):
+        assert row.score == min(amount / 1_000, 1.0)
+
+
+@pytest.mark.parametrize("moment", ["before", "after"])
+@pytest.mark.parametrize("step", ["insert", "publish", "state", "commit"])
+def test_run_crash_at_any_step_then_restart_processes_every_event_once(
+    world: World, day: pd.DataFrame, moment: str, step: str
+) -> None:
+    world.crash_at = (moment, step, EVENT_COUNT // 2)
+    with pytest.raises(CrashError):
+        world.start().run(world.stop)
+
+    world.start().run(world.stop)
+
+    assert_everything_processed_once(world, day)
+
+
+def test_run_retry_with_new_model_publishes_the_stored_decision(world: World) -> None:
+    world.messages = world.messages[:1]
+    world.crash_at = ("after", "insert", 1)
+    with pytest.raises(CrashError):
+        world.start().run(world.stop)
+    world.models = LiveModels(LoadedModel("2", AmountModel(), 0.0, 0.0), None)
+
+    world.start().run(world.stop)
+
+    (message,) = world.sent_to("decisions")
+    assert json.loads(message["value"])["model_version"] == "1"
+
+
+def test_run_repeated_events_change_nothing(world: World, day: pd.DataFrame) -> None:
+    repeats = [
+        FakeMessage(message.value(), offset=offset)
+        for offset, message in enumerate(world.messages, start=len(world.messages))
+    ]
+    world.messages = world.messages + repeats
+
+    world.start().run(world.stop)
+
+    assert_everything_processed_once(world, day)
+    assert len(world.sent) == len(day)
+
+
+def test_run_canary_pct_100_uses_challenger(world: World) -> None:
+    world.models = world.models._replace(challenger=LoadedModel("2", AmountModel(), 0.5, 0.05))
+    world.redis.set("canary_pct", 100)
+
+    world.start().run(world.stop)
+
+    used = {(decision.model_role, decision.model_version) for decision in world.table.values()}
+    assert used == {("challenger", "2")}
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        pytest.param(b"not json", "Invalid JSON", id="not json"),
+        pytest.param(None, "Invalid JSON", id="no body"),
+        pytest.param(b"\xff\x00", "Invalid JSON", id="not text"),
+        pytest.param(b"{}", "trans_num: Field required", id="missing fields"),
+        pytest.param(
+            json.dumps(dict.fromkeys(map(str, range(9_999)))).encode(), "Field", id="long reason"
+        ),
+    ],
+)
+def test_run_malformed_event_goes_to_dlq_unchanged_and_scoring_goes_on(
+    world: World, body: bytes | None, reason: str
+) -> None:
+    world.messages.insert(0, FakeMessage(body, key=b"key"))
+    for offset, message in enumerate(world.messages):
+        message._offset = offset
+
+    world.start().run(world.stop)
+
+    (letter,) = world.sent_to("transactions.dlq")
+    headers = dict(letter["headers"])
+    assert (letter["key"], letter["value"]) == (b"key", body)
+    assert headers["sent_at"] == b"1"
+    assert reason in headers["error"]
+    assert len(headers["error"]) <= 500
+    assert len(world.table) == EVENT_COUNT
+    assert world.committed == EVENT_COUNT + 1
+
+
+@pytest.mark.parametrize("is_found_by_client", [True, False])
+def test_run_malformed_event_too_large_for_dlq_is_shortened_and_names_its_source(
+    world: World, monkeypatch: pytest.MonkeyPatch, is_found_by_client: bool
+) -> None:
+    world.messages = [FakeMessage(b"x" * 1_000_000, key=b"key")]
+    consumer = world.start()
+    producer = consumer._producer
+    produce = producer.produce
+    too_large = KafkaError(KafkaError.MSG_SIZE_TOO_LARGE)
+
+    def limited_produce(topic: str, on_delivery: Callable[..., None], **message: Any) -> None:
+        if len(message["value"]) < 1_000_000:
+            produce(topic, on_delivery=on_delivery, **message)
+        elif is_found_by_client:
+            raise KafkaException(too_large)
+        else:
+            on_delivery(too_large, None)
+
+    monkeypatch.setattr(producer, "produce", limited_produce)
+
+    consumer.run(world.stop)
+
+    (letter,) = world.sent_to("transactions.dlq")
+    headers = dict(letter["headers"])
+    assert (letter["key"], letter["value"]) == (None, b"x" * 10_000)
+    assert "Invalid JSON" in headers.pop("error")
+    assert headers == {
+        "source_topic": "input",
+        "source_partition": "0",
+        "source_offset": "0",
+        "source_bytes": "1000000",
+    }
+    assert world.committed == 1
+
+
+def test_run_undelivered_decision_raises_without_commit(world: World) -> None:
+    world.delivery_error = KafkaError(KafkaError._MSG_TIMED_OUT)
+
+    with pytest.raises(EventDeliveryError, match="decisions"):
+        world.start().run(world.stop)
+
+    assert world.committed == 0
+    assert world.redis.keys() == []
+
+
+def test_run_kafka_error_raises() -> None:
+    message = SimpleNamespace(error=lambda: KafkaError(KafkaError.UNKNOWN_TOPIC_OR_PART))
+    consumer = ScoringConsumer(
+        SimpleNamespace(poll=lambda _: message), None, None, FakeRedis(), None, SimClock()
+    )
+
+    with pytest.raises(KafkaException):
+        consumer.run(Event())

@@ -48,11 +48,13 @@ class ModelConfig(NamedTuple):
     Attributes:
         experiment_name: MLflow experiment that groups the runs.
         registered_model_name: Name of the model in the MLflow registry.
+        alias_poll_seconds: Real time between two looks of the scorer at the model aliases.
         params: LightGBM parameters of the baseline, including the seed and num_boost_round.
     """
 
     experiment_name: str
     registered_model_name: str
+    alias_poll_seconds: float
     params: dict[str, float]
 
 
@@ -60,16 +62,17 @@ def load_model_config(path: Path = MODEL_CONFIG_PATH) -> ModelConfig:
     """Read the MLflow names and the settings of the baseline.
 
     Args:
-        path: YAML file with ``seed``, ``experiment_name``, ``registered_model_name`` and
-            ``baseline``.
+        path: YAML file with ``seed``, ``experiment_name``, ``registered_model_name``,
+            ``alias_poll_seconds`` and ``baseline``.
 
     Returns:
-        The names and the LightGBM parameters.
+        The names, the poll interval and the LightGBM parameters.
     """
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     return ModelConfig(
         config["experiment_name"],
         config["registered_model_name"],
+        config["alias_poll_seconds"],
         {"seed": config["seed"], **config["baseline"]},
     )
 

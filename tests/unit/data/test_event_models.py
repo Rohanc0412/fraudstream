@@ -51,6 +51,9 @@ def test_transaction_event_other_timezone_is_converted_to_utc(row: dict[str, Any
         pytest.param("merch_long", -181, id="longitude"),
         pytest.param("dob", "20-10-1969", id="birth date"),
         pytest.param("trans_num", "", id="empty trans_num"),
+        pytest.param("trans_num", "a\x00b", id="trans_num with NUL"),
+        pytest.param("trans_num", "a" * 65, id="trans_num too long"),
+        pytest.param("ts", "0001-01-01T00:00:00+05:00", id="time before year 1 in UTC"),
     ],
 )
 def test_transaction_event_invalid_field_is_rejected_without_its_value(

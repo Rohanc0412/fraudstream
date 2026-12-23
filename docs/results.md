@@ -182,3 +182,19 @@ Measured on 2026-12-23 on the same machine, on Windows. Single run with July 202
 | Transactions | 85,848 |
 | Store the labels in Postgres | 2.6 s |
 | Send the events and wait for every delivery | 1.9 s (about 44,500 per second) |
+
+## Scoring consumer
+
+Measured on 2026-12-23 on the same machine. Single runs with one scorer container, `fraud-scorer`
+version 1 (1,406 trees) and transactions from July 2020. Another test container ran for part of the
+time.
+
+| Measurement | Value |
+| --- | --- |
+| Throughput with 2,500 waiting events | 145 per second |
+| Mean time from sending to decision, at 25 events per second (500 events) | 25 ms |
+| Share of those within 25 ms | 80% |
+| Share of those within 50 ms | 99.6% |
+| Memory of the container | 199 MiB |
+| From moving the aliases to the first decision of the new model | 26 s |
+| Share of events on the challenger with `canary_pct` 30 (1,000 events) | 32% |
