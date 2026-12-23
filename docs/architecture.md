@@ -7,8 +7,9 @@ Purpose: explain the components, how data moves between them, and what is built 
 This is the target design. Ingestion, table validation, the time split, baseline training, the local
 services, client factories, settings, logging and the event-time clock exist today. The features
 from card history and the stores for card state exist too. The batch feature builder uses them to
-write the feature table. The training pipeline reads that table and registers a model version, without
-an alias. Baseline training logs a run to MLflow for comparison and registers nothing.
+write the feature table. The training pipeline reads that table, registers a model version and makes
+it the champion if it passes the promotion gate. Baseline training logs a run to MLflow for
+comparison and registers nothing.
 
 ```mermaid
 flowchart LR
@@ -35,6 +36,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     validate --> build_features --> tune --> train_final --> evaluate --> choose_thresholds --> register
+    register --> gate_and_promote
 ```
 
 | Step | Reads | Result |
@@ -46,10 +48,24 @@ flowchart LR
 | `evaluate` | `holdout` | PR-AUC, recall at 1% FPR and `slices.json` |
 | `choose_thresholds` | `val` | Decline and review thresholds |
 | `register` | | New version of `fraud-scorer` with its tags |
+| `gate_and_promote` | `holdout` | Moves `champion` to the new version if it passes the gate |
 
 The version tags are `decline_threshold`, `review_threshold`, `pr_auc`, `recall_at_1pct_fpr` and
 `false_decline_rate`. The last three are measured on `holdout`. `slices.json` is an artifact of the
 MLflow run that the version's `run_id` names.
+
+The gate scores the champion and the new version on the same `holdout` rows. The limits are in
+`config/model.yaml`. The version is rejected for each of these reasons:
+
+| Reason | Meaning |
+| --- | --- |
+| `pr_auc` | PR-AUC is not at least 0.005 above the champion's |
+| `slice:<name>` | PR-AUC of a category or part of the day fell by more than 0.03 |
+| `fdr` | More legitimate transactions are declined, each model at its own threshold |
+
+The MLflow run gets the tags `gate_result` (`passed`, `rejected` or `bootstrap`), `gate_reasons` and
+`gate_champion_version`. Without a champion, the first registered version becomes champion. If that
+is the new version itself, the result is `bootstrap` and nothing is compared.
 
 ## Components
 
@@ -60,12 +76,15 @@ MLflow run that the version's `run_id` names.
 | Time split | `src/fraudstream/data/time_split.py` | Built |
 | Feature logic | `src/fraudstream/features/feature_engineering.py` | Built |
 | Card state stores | `src/fraudstream/features/state_store.py` | Built; only the batch builder uses one |
-| Batch feature builder | `src/fraudstream/features/batch_feature_builder.py` | Built; no model reads its table yet |
+| Batch feature builder | `src/fraudstream/features/batch_feature_builder.py` | Built |
 | Baseline training | `src/fraudstream/training/train_baseline.py` | Built |
 | Hyperparameter search | `src/fraudstream/training/hyperparameter_tuning.py` | Built |
 | Training pipeline | `src/fraudstream/pipelines/training_pipeline.py` | Built |
 | Evaluation | `src/fraudstream/training/evaluation.py` | Built; the baseline uses only `pr_auc` |
-| Threshold choice | `src/fraudstream/training/thresholds.py` | Built; no pipeline calls it yet |
+| Threshold choice | `src/fraudstream/training/thresholds.py` | Built |
+| Promotion gate | `src/fraudstream/training/promotion_gate.py` | Built |
+| Model aliases | `src/fraudstream/registry/model_aliases.py` | Built; no stage sets `challenger` yet |
+| Model loading | `src/fraudstream/registry/model_loader.py` | Built; only the gate uses it |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Local services | `docker-compose.yml` | Built |
 | Event-time clock | `src/fraudstream/sim_clock.py` | Built |

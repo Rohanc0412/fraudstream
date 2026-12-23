@@ -5,7 +5,9 @@ from collections.abc import Iterator
 import mlflow
 import pandas as pd
 import pytest
+from mlflow import MlflowClient
 
+from fraudstream.clients.mlflow import create_selected_store_client, select_offline_experiment
 from fraudstream.data.ingest import pseudonymize_transactions, read_transactions
 from fraudstream.settings import Settings
 from tests.fixtures.generate_sparkov_fixture import FIXTURE_PATH
@@ -39,3 +41,14 @@ def restored_mlflow_store() -> Iterator[None]:
     yield
     mlflow.set_tracking_uri(None)
     mlflow.set_registry_uri(None)
+
+
+@pytest.fixture(scope="module")
+def offline_client(
+    tmp_path_factory: pytest.TempPathFactory,
+    restored_mlflow_store: None,  # noqa: ARG001 - requested for its cleanup
+) -> MlflowClient:
+    """Client for an empty offline store, which is also the store selected in this process."""
+    select_offline_experiment("tests", tmp_path_factory.mktemp("store"))
+    mlflow.set_experiment("tests")
+    return create_selected_store_client()

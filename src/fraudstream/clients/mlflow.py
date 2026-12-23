@@ -26,6 +26,15 @@ def create_mlflow_client(settings: Settings) -> MlflowClient:
     )
 
 
+def create_selected_store_client() -> MlflowClient:
+    """Create an MLflow client for the store that this process has selected.
+
+    Returns:
+        A client for the store of the last select_experiment or select_offline_experiment call.
+    """
+    return MlflowClient()
+
+
 def select_experiment(name: str, tracking_uri: str, artifact_uri: str | None = None) -> str:
     """Point this process at an MLflow store and find or create an experiment in it.
 

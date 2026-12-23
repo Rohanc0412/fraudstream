@@ -34,10 +34,16 @@ Purpose: map each concept to the file and function that implements it.
 | Store parity test | `tests/parity/test_state_stores.py` | `test_process_*` | 1,000 events, both stores |
 | Distance to merchant | `features/feature_engineering.py` | `compute_haversine_km` | Haversine formula |
 | Model inputs | `features/feature_engineering.py` | `select_model_inputs` | Fixed column order and category levels |
-| Training pipeline | `pipelines/training_pipeline.py` | `training_pipeline` | Prefect flow of seven tasks |
+| Training pipeline | `pipelines/training_pipeline.py` | `training_pipeline` | Prefect flow of eight tasks |
 | Hyperparameter search | `training/hyperparameter_tuning.py` | `tune` | Optuna; a child run per trial |
 | Early stopping | `training/hyperparameter_tuning.py` | `fit_with_early_stopping` | Stops on PR-AUC of `val` |
 | Model registration | `pipelines/training_pipeline.py` | `register` | Version and tags in one call |
+| Promotion gate | `training/promotion_gate.py` | `gate` | Both models on the same `holdout` rows |
+| Promotion after a pass | `pipelines/training_pipeline.py` | `gate_and_promote` | Logs reasons as run tags |
+| Champion and challenger | `registry/model_aliases.py` | `ModelAliases` | Moves MLflow aliases |
+| First champion | `registry/model_aliases.py` | `ModelAliases.bootstrap` | Lowest version number |
+| Model with its threshold | `registry/model_loader.py` | `load_alias` | Finds the version, then loads both |
+| Fraud scores | `registry/model_loader.py` | `score` | LightGBM on `select_model_inputs` |
 | Baseline training | `training/train_baseline.py` | `fit_baseline` | LightGBM, fixed settings and seed |
 | Run logging | `training/train_baseline.py` | `log_baseline_run` | Parameters, `val_pr_auc`, model |
 | Ranking metrics | `training/evaluation.py` | `pr_auc`, `recall_at_fpr` | From scikit-learn's curves |
