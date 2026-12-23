@@ -185,6 +185,32 @@ def compute_haversine_km[Degrees: (float, "pd.Series[float]")](
     return distances
 
 
+def to_category_column(categories: "pd.Series[str]") -> "pd.Series[pd.CategoricalDtype[str]]":
+    """Convert merchant categories to the form that LightGBM reads as categorical.
+
+    Args:
+        categories: Category names as text.
+
+    Returns:
+        A categorical column that always has every category in config/categories.yaml, whichever
+        ones occur, so the codes behind the names never change.
+    """
+    return categories.astype(pd.CategoricalDtype(load_categories()))
+
+
+def select_model_inputs(features: pd.DataFrame) -> pd.DataFrame:
+    """Turn output of compute_features into the table that a model reads.
+
+    Args:
+        features: Rows with at least the columns FEATURE_NAMES; not modified.
+
+    Returns:
+        Only the columns FEATURE_NAMES, in that order, with category as categorical.
+    """
+    inputs = features[list(FEATURE_NAMES)]
+    return inputs.assign(category=to_category_column(inputs["category"]))
+
+
 def compute_raw_features(transactions: pd.DataFrame) -> pd.DataFrame:
     """Compute the features that need no card history.
 
@@ -201,7 +227,7 @@ def compute_raw_features(transactions: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(
         {
             "amt": transactions["amt"],
-            "category": transactions["category"].astype(pd.CategoricalDtype(load_categories())),
+            "category": to_category_column(transactions["category"]),
             "hour": event_times.dt.hour,
             "age": (event_times - birth_dates).dt.days / DAYS_PER_YEAR,
             "city_pop": transactions["city_pop"],

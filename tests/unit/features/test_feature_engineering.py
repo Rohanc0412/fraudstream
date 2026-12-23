@@ -16,6 +16,7 @@ from fraudstream.features.feature_engineering import (
     compute_features,
     compute_haversine_km,
     compute_raw_features,
+    select_model_inputs,
     update_state,
 )
 
@@ -90,6 +91,18 @@ def test_compute_raw_features_category_always_has_every_level() -> None:
     features = compute_raw_features(create_transaction())
 
     assert list(features["category"].cat.categories) == load_categories()
+
+
+@pytest.mark.unit
+def test_select_model_inputs_drops_other_columns_and_fixes_category_levels() -> None:
+    features = compute_features(create_event(category="travel"), CardState())
+    table = pd.DataFrame([{"is_fraud": 1, "card_id": "a", **dict(reversed(features.items()))}])
+
+    inputs = select_model_inputs(table)
+
+    assert list(inputs) == list(FEATURE_NAMES)
+    assert list(inputs["category"].cat.categories) == load_categories()
+    assert inputs["category"].iloc[0] == "travel"
 
 
 @pytest.mark.unit

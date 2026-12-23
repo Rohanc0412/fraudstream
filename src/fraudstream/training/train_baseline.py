@@ -32,8 +32,14 @@ MODEL_CONFIG_PATH = Path("config/model.yaml")
 OFFLINE_STORE_DIR = Path("mlruns")
 RUN_NAME = "baseline"
 MODEL_NAME = "model"
-# Without these, the result can depend on the number of threads and on timing.
-REPRODUCIBLE_PARAMS = {"deterministic": True, "force_row_wise": True}
+# LightGBM settings of every fraud model. Without the last two, the result can depend on the number
+# of threads and on timing.
+FIXED_PARAMS = {
+    "objective": "binary",
+    "verbosity": -1,
+    "deterministic": True,
+    "force_row_wise": True,
+}
 
 
 class ModelConfig(NamedTuple):
@@ -41,24 +47,47 @@ class ModelConfig(NamedTuple):
 
     Attributes:
         experiment_name: MLflow experiment that groups the runs.
-        params: LightGBM parameters, including the seed and num_boost_round.
+        registered_model_name: Name of the model in the MLflow registry.
+        params: LightGBM parameters of the baseline, including the seed and num_boost_round.
     """
 
     experiment_name: str
+    registered_model_name: str
     params: dict[str, float]
 
 
 def load_model_config(path: Path = MODEL_CONFIG_PATH) -> ModelConfig:
-    """Read the settings of the baseline.
+    """Read the MLflow names and the settings of the baseline.
 
     Args:
-        path: YAML file with ``seed``, ``experiment_name`` and ``baseline``.
+        path: YAML file with ``seed``, ``experiment_name``, ``registered_model_name`` and
+            ``baseline``.
 
     Returns:
-        The experiment name and the LightGBM parameters.
+        The names and the LightGBM parameters.
     """
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return ModelConfig(config["experiment_name"], {"seed": config["seed"], **config["baseline"]})
+    return ModelConfig(
+        config["experiment_name"],
+        config["registered_model_name"],
+        {"seed": config["seed"], **config["baseline"]},
+    )
+
+
+def fit_model(
+    inputs: pd.DataFrame, labels: "pd.Series[int]", params: dict[str, float]
+) -> lgb.Booster:
+    """Fit LightGBM with a fixed number of trees.
+
+    Args:
+        inputs: Model inputs, one row per transaction.
+        labels: 1 for fraud and 0 otherwise, in the same order.
+        params: LightGBM parameters, including the seed and num_boost_round.
+
+    Returns:
+        The fitted model, which outputs fraud probabilities.
+    """
+    return lgb.train({**FIXED_PARAMS, **params}, lgb.Dataset(inputs, label=labels))
 
 
 def fit_baseline(train: pd.DataFrame, params: dict[str, float]) -> lgb.Booster:
@@ -71,10 +100,7 @@ def fit_baseline(train: pd.DataFrame, params: dict[str, float]) -> lgb.Booster:
     Returns:
         The fitted model, which outputs fraud probabilities.
     """
-    dataset = lgb.Dataset(compute_raw_features(train), label=train["is_fraud"])
-    return lgb.train(
-        {"objective": "binary", "verbosity": -1, **REPRODUCIBLE_PARAMS, **params}, dataset
-    )
+    return fit_model(compute_raw_features(train), train["is_fraud"], params)
 
 
 def compute_pr_auc(model: lgb.Booster, transactions: pd.DataFrame) -> float:
@@ -113,13 +139,31 @@ def log_baseline_run(
     return str(run.info.run_id)
 
 
-def main(arguments: Sequence[str] | None = None) -> None:
-    """Parse the command line, train the baseline and log the run.
+def select_store(experiment_name: str, is_offline: bool) -> str:
+    """Point this process at the MLflow store that a training command was asked to use.
 
     Args:
-        arguments: Command-line arguments; None reads them from the process.
+        experiment_name: MLflow experiment, created if missing.
+        is_offline: Use OFFLINE_STORE_DIR instead of the configured server.
+
+    Returns:
+        ID of the experiment.
     """
-    parser = argparse.ArgumentParser(description="Train the baseline fraud model.")
+    if is_offline:
+        return select_offline_experiment(experiment_name, OFFLINE_STORE_DIR)
+    return select_experiment(experiment_name, Settings().mlflow_tracking_uri)
+
+
+def create_training_parser(description: str) -> argparse.ArgumentParser:
+    """Create a command-line parser with the options that every training command has.
+
+    Args:
+        description: Text for the top of the help page.
+
+    Returns:
+        A parser with --input, --profile and --offline.
+    """
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--input", type=Path, default=DEFAULT_OUTPUT_PATH)
     parser.add_argument(
         "--profile", default=DEFAULT_PROFILE, help="split boundaries in config/split.yaml"
@@ -127,14 +171,20 @@ def main(arguments: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--offline", action="store_true", help=f"log to {OFFLINE_STORE_DIR}/, without a server"
     )
-    options = parser.parse_args(arguments)
+    return parser
+
+
+def main(arguments: Sequence[str] | None = None) -> None:
+    """Parse the command line, train the baseline and log the run.
+
+    Args:
+        arguments: Command-line arguments; None reads them from the process.
+    """
+    options = create_training_parser("Train the baseline fraud model.").parse_args(arguments)
 
     config = load_model_config()
     # Connect first, so an unreachable server fails before the training, not after it.
-    if options.offline:
-        experiment_id = select_offline_experiment(config.experiment_name, OFFLINE_STORE_DIR)
-    else:
-        experiment_id = select_experiment(config.experiment_name, Settings().mlflow_tracking_uri)
+    experiment_id = select_store(config.experiment_name, options.offline)
 
     splits = split_by_time(validate(pd.read_parquet(options.input)), options.profile)
     model = fit_baseline(splits["train"], config.params)
