@@ -5,8 +5,9 @@ drift, retrains when the data changes, and releases a new model only after a pro
 shadow run and a canary, with automatic rollback.
 
 **Status:** the local service stack, client factories, event-time clock, data ingestion, time-based
-splits, the feature table, baseline training, the training pipeline with its promotion gate, test data
-and quality checks exist. Streaming and serving are not built yet.
+splits, the feature table, baseline training, the training pipeline with its promotion gate, the Kafka
+topics, the transaction replayer, test data and quality checks exist. Scoring and serving are not
+built yet.
 
 ## Quickstart
 
@@ -25,6 +26,9 @@ uv run python -m fraudstream.data.ingest  # build the Parquet file
 make features              # build the feature table from card history
 make train-baseline        # train the baseline model and log it to MLflow
 make train                 # tune, train, register and gate a model
+make topics                # create the Kafka topics
+make migrate               # create the database tables
+uv run python -m fraudstream.streaming.transaction_replayer --end 2020-07-02  # replay one day
 make down                  # stop the services and keep their data
 make help                  # list all commands
 ```

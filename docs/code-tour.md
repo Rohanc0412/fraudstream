@@ -16,6 +16,14 @@ Purpose: map each concept to the file and function that implements it.
 | Error hierarchy | `exceptions.py` | `FraudStreamError` | One base class to catch |
 | Event-time clock | `sim_clock.py` | `SimClock.advance` | Keeps the latest time, under a lock |
 | Wall-clock ban | `tests/unit/test_sim_clock.py` | `find_wall_clock_reads` | Reads the syntax tree |
+| Database migrations | `clients/postgres.py` | `apply_migrations` | Runs new numbered files once, all or none |
+| Transaction message | `data/event_models.py` | `TransactionEvent` | Pydantic; rejects the label and raw card numbers |
+| Topic definitions | `streaming/topics.py` | `TOPICS` | The only place with topic names |
+| Topic creation | `streaming/topics.py` | `create_topics` | rpk in the container; checks partitions |
+| Replay in event time | `streaming/transaction_replayer.py` | `publish_events` | Divides gaps between events by the speed |
+| Delayed labels | `streaming/transaction_replayer.py` | `write_labels` | `available_at` is `ts` plus 30 days |
+| Send time for latency | `monitoring/metrics.py` | `read_wall_clock_ns` | The one wall-clock read |
+| Replay test | `tests/integration/test_transaction_replayer.py` | `test_main_*` | Own topic and schema on the real services |
 | Ingestion | `data/ingest.py` | `ingest` | CSV files to one sorted Parquet file |
 | Card pseudonyms | `data/ingest.py` | `compute_card_id` | HMAC-SHA256 with a secret salt |
 | Table contract | `data/schemas.py` | `TxnSchema` | Pandera model; categories from `config/` |

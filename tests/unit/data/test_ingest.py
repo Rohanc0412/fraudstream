@@ -6,7 +6,13 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from fraudstream.data.ingest import compute_card_id, ingest, main, pseudonymize_transactions
+from fraudstream.data.ingest import (
+    compute_card_id,
+    ingest,
+    main,
+    pseudonymize_transactions,
+    read_transactions,
+)
 from fraudstream.exceptions import DataValidationError
 from fraudstream.settings import Settings
 from tests.fixtures.generate_sparkov_fixture import FIXTURE_PATH
@@ -134,6 +140,17 @@ def test_compute_card_id_known_input_matches_hmac_sha256() -> None:
 @pytest.mark.unit
 def test_compute_card_id_other_salt_changes_result() -> None:
     assert compute_card_id(CARD_NUMBER, SALT) != compute_card_id(CARD_NUMBER, "other-salt")
+
+
+@pytest.mark.unit
+def test_read_transactions_long_decimal_is_read_exactly(tmp_path: Path) -> None:
+    # A coordinate from the real files; the fixture has no decimals this long.
+    path = tmp_path / "source.csv"
+    create_transactions(lat=["31.570999999999998", "31.571"]).to_csv(path, index=False)
+
+    transactions = read_transactions(path)
+
+    assert transactions["lat"].tolist() == [31.570999999999998, 31.571]
 
 
 @pytest.mark.unit

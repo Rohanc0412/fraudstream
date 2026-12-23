@@ -91,6 +91,11 @@ fraud rates are in [Results](results.md#time-split).
 `is_fraud` is 1 for fraud and 0 otherwise. Metrics are reported for all rows, per `category`, and per
 part of the day in UTC: `00-06`, `06-12`, `12-18` and `18-24`, each without its end hour.
 
+In production, a label arrives as a chargeback long after its transaction. The replayer imitates this.
+It leaves `is_fraud` out of the stream and writes it to the Postgres table `labels`, where
+`available_at` is `ts` plus 30 days of event time (`labels.delay_days` in `config/monitoring.yaml`).
+The columns are listed in [Architecture](architecture.md#labels-table).
+
 ## Features
 
 `fraudstream.features.feature_engineering.compute_raw_features` computes the features that need no

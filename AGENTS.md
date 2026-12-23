@@ -53,7 +53,7 @@ fraudstream/
     monitoring/       metrics.py drift_detector.py label_join.py retrain_trigger.py baf_benchmark.py
     simulation/       drift_injectors.py
     pipelines/        training_pipeline.py drift_pipeline.py label_pipeline.py rollout_pipeline.py
-  migrations/         0001_create_decisions.sql, 0002_create_labels.sql, ...
+  migrations/         0001_create_labels.sql, 0002_create_decisions.sql, ...
   frontend/           src/{api,components,pages,hooks,lib}/, e2e/
   deploy/
     docker/           scorer, api, mlflow, frontend (<service>.Dockerfile)

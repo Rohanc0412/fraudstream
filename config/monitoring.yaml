@@ -1,0 +1,3 @@
+# Fraud labels, which arrive as chargebacks some time after the transaction.
+labels:
+  delay_days: 30 # Days of event time from a transaction until its label may be used

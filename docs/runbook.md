@@ -18,6 +18,9 @@ Run `make help` for the full list.
 | `uv run python -m fraudstream.data.ingest` | Build `data/processed/transactions.parquet` |
 | `make features` | Build the feature table in `data/processed/features`, or reuse it |
 | `make up` | Start the local services and wait until all are healthy |
+| `make topics` | Create the Kafka topics that do not exist yet |
+| `make migrate` | Apply the database migrations that have not run yet |
+| `uv run python -m fraudstream.streaming.transaction_replayer` | Replay the `replay` split to Kafka |
 | `make train-baseline` | Train the baseline and log it to the MLflow server |
 | `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
 | `make train` | Tune, train, register and gate a model; `--trials` sets the number of trials |
@@ -48,6 +51,24 @@ login, create an API token in your Kaggle account settings and save it as `~/.ka
 To see why a version was not promoted, open its run in MLflow and read the tags `gate_result` and
 `gate_reasons`. The reasons are explained in [Architecture](architecture.md#training-pipeline).
 Offline runs share one registry in `mlruns/`, so a smoke model can become the champion there.
+
+The replayer needs `make up`, `make topics`, `make migrate` and the ingested Parquet file. Its options:
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `--speed` | Simulated seconds per real second, or `max` for no pauses | `max` |
+| `--start` | First simulated day, such as `2020-07-01` | Start of the split |
+| `--end` | Day after the last simulated day | End of the split |
+| `--split` | `train`, `val`, `holdout` or `replay` | `replay` |
+| `--input`, `--profile` | Parquet file, and the profile in `config/split.yaml` that fits it | Real data |
+
+For example, `--start 2020-07-01 --end 2020-07-02 --speed 600` replays one day in 2.4 minutes. Each
+run sends its transactions again, and consumers drop repeats by `trans_num`. Labels that exist stay
+unchanged, so a new `delay_days` applies only to new labels. To replay with it from the start, first
+empty the table with `TRUNCATE labels`.
+
+To change the database schema, add the next numbered file to `migrations/` and run `make migrate`.
+Never edit a file that has been applied, because it does not run again.
 
 Validation reports are in `logs/validation`, which Git ignores. Each is named after the latest event
 time in the failed table, such as `20190301T235959Z.csv`. Repeated failures add `-2`, `-3`, and so
@@ -119,6 +140,12 @@ The services listen on 127.0.0.1 only.
 | `ModelRegistryError`: no `decline_threshold` | Version not from the pipeline | Run `make train` |
 | Prefect cannot connect to port 4200 | Prefect is not running | Run `make up`, or add `--offline` |
 | `null` metrics in `slices.json` | The slice has one class only | None needed (ADR-0025) |
+| `ConfigurationError`: topic has 0 partitions | The topic does not exist | Run `make topics` |
+| `ConfigurationError`: topic has another number of partitions | Created by hand or by a client | See below |
+| `UndefinedTable`: `labels` | The migrations have not run | Run `make migrate` |
+| `KafkaException` with `_TRANSPORT` | Redpanda is not running | Run `make up` |
+| `EventDeliveryError` | The broker stopped during a replay | Run `make up`, then replay again |
+| `the split has no transactions from` | `--start` and `--end` miss the split | Choose days inside it |
 | `ClockNotStartedError` | Event time was read before the first event | Call `advance` first |
 | Features ignore a change to the feature code | The cached table is reused | Delete `data/processed/features` |
 | `FileNotFoundError` for `transactions.parquet` | Data not ingested | Run the ingest command |
@@ -128,6 +155,10 @@ The services listen on 127.0.0.1 only.
 
 Postgres reads its user, password and init script only when its volume is empty. To apply a change,
 run `docker compose down --volumes` and then `make up`. This deletes the data of every service.
+
+`make topics` never changes a topic that exists. To give one the right number of partitions, run
+`docker compose exec redpanda rpk topic delete <topic>` and then `make topics`. This deletes its
+messages.
 
 Windows Smart App Control can block an unsigned file inside a Python package. On 2026-12-22 it
 blocked `_pairwise_fast` in scikit-learn 1.10.0, so the project pins 1.8.0. If you see the error, run

@@ -22,3 +22,7 @@ class ConfigurationError(FraudStreamError):
 
 class ModelRegistryError(FraudStreamError):
     """Raised when the registry lacks a model version, alias or tag that a stage needs."""
+
+
+class EventDeliveryError(FraudStreamError):
+    """Raised when Kafka does not accept a message."""

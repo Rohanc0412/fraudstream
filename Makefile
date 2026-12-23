@@ -13,9 +13,10 @@ KAGGLE := uv run kaggle
 
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
-	train train-smoke \
+	train train-smoke topics migrate \
 	verify verify-stack verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
-	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13
+	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
+	verify-t14
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -65,6 +66,12 @@ up: ## Start the local services and wait until all are healthy
 down: ## Stop the local services and keep their data
 	docker compose down
 
+topics: ## Create the Kafka topics that do not exist yet (needs make up)
+	uv run python -m fraudstream.streaming.topics
+
+migrate: ## Apply the database migrations that have not run yet (needs make up)
+	uv run python -m fraudstream.clients.postgres
+
 data: data/raw data/baf ## Download the Kaggle datasets, skipping folders that exist
 
 data/raw: DATASET := kartik2112/fraud-detection
@@ -97,7 +104,7 @@ train-smoke: ## Run the training pipeline on the test fixture with 3 trials, wit
 
 verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 ## Run every check that needs no running services
 
-verify-stack: verify-t02 verify-t09-stack ## Run every check that needs running services
+verify-stack: verify-t02 verify-t09-stack verify-t14 ## Run every check that needs running services
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -146,3 +153,9 @@ verify-t12: ## Verify the training pipeline on the test fixture with an offline 
 
 verify-t13: ## Verify the model aliases and the promotion gate on the test fixture
 	uv run pytest -q tests/unit/registry tests/unit/training/test_promotion_gate.py
+
+verify-t14: ## Verify the topics, the migrations and a one-day replay of the fixture (needs make up)
+	$(MAKE) --no-print-directory topics
+	$(MAKE) --no-print-directory migrate
+	uv run pytest -q tests/unit/data/test_event_models.py tests/unit/streaming
+	uv run pytest -q -m integration tests/integration
