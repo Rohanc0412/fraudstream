@@ -19,7 +19,7 @@ Purpose: map each concept to the file and function that implements it.
 | Database migrations | `clients/postgres.py` | `apply_migrations` | Runs new numbered files once, all or none |
 | Transaction message | `data/event_models.py` | `TransactionEvent` | Pydantic; rejects the label and raw card numbers |
 | Topic definitions | `streaming/topics.py` | `TOPICS` | The only place with topic names |
-| Topic creation | `streaming/topics.py` | `create_topics` | rpk in the container; checks partitions |
+| Topic creation | `streaming/topics.py` | `create_topics` | Kafka admin client; checks partitions |
 | Replay in event time | `streaming/transaction_replayer.py` | `publish_events` | Divides gaps between events by the speed |
 | Delayed labels | `streaming/transaction_replayer.py` | `write_labels` | `available_at` is `ts` plus 30 days |
 | Decision message and row | `data/event_models.py` | `DecisionEvent` | One shape for the topic and the table |
@@ -87,6 +87,14 @@ Purpose: map each concept to the file and function that implements it.
 | Dataset download | `Makefile` | `data` | Kaggle CLI; folder renamed when complete |
 | Test data | `tests/fixtures/generate_sparkov_fixture.py` | `write_fixture` | Seeded, same bytes |
 | Local service stack | `docker-compose.yml` | `services` | Health-gated start, named volumes |
+| Deployment to kind | `scripts/kind_up.py` | `main` | Services, Jobs, champion, then the scorer |
+| Secrets from `.env` | `scripts/kind_up.py` | `build_secrets` | Sent to kubectl on standard input |
+| Order of deployment | `deploy/k8s/base/kustomization.yaml` | Label `fraudstream/step` | Selector per step |
+| Pod security | `deploy/k8s/base/restricted-pods.yaml` | JSON patch | One patch for every workload |
+| Autoscaling | `deploy/k8s/base/scorer.yaml` | `HorizontalPodAutoscaler` | 70% CPU, at most one pod per partition |
+| Scraping a changing number of pods | `deploy/k8s/base/prometheus.yml` | `dns_sd_configs` | Service without a cluster IP |
+| Deployment test | `tests/e2e/test_kind_cluster.py` | `test_replayed_day_*` | Replay Job, then counts rows in Postgres |
+| API application | `serving/api/app.py` | `create_app` | FastAPI; health check only |
 | MLflow server image | `deploy/docker/mlflow.Dockerfile` | `build` stage | Installs from `uv.lock` |
 | Stack health check | `scripts/verify/stack_health.py` | `main` | Probes every service in parallel |
 | Commit message rules | `scripts/verify/check_commit_message.py` | `find_problems` | Commit-msg hook |

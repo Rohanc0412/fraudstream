@@ -151,6 +151,8 @@ each partition minus the offset that the group `fraudstream-scorer` has committe
 | Client factories | `src/fraudstream/clients/` | Built |
 | Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
 | Local services | `docker-compose.yml` | Built |
+| API | `src/fraudstream/serving/api/app.py` | Health check only |
+| Kubernetes manifests | `deploy/k8s/` | Built for kind |
 | Event-time clock | `src/fraudstream/sim_clock.py` | Built |
 | Settings | `src/fraudstream/settings.py` | Built |
 | JSON logging | `src/fraudstream/logging_config.py` | Built |
@@ -172,6 +174,32 @@ only.
 | Scorer | Scoring consumer, metrics on port 8000 | `scorer:8000` | None |
 | Prometheus | Scrapes itself, Redpanda and the scorer | `prometheus:9090` | `prometheus-data` |
 | Grafana | Dashboards from Git, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
+
+## Kubernetes
+
+`make kind-up` runs the same services in the namespace `fraudstream` of a local kind cluster, except
+Prefect. The manifests are in `deploy/k8s/base`; `overlays/kind` sets the image tags.
+
+```mermaid
+flowchart LR
+    services[Services] --> setup[Jobs: topics, migrations] --> champion[First champion, if none]
+    champion --> application[Scorer, API]
+```
+
+| Resource | Kind | Address in the cluster | Volume |
+| --- | --- | --- | --- |
+| `fraudstream-redpanda` | StatefulSet | `fraudstream-redpanda:9092` | 5 GiB |
+| `fraudstream-redis` | StatefulSet | `fraudstream-redis:6379` | 1 GiB |
+| `fraudstream-postgres` | StatefulSet | `fraudstream-postgres:5432` | 5 GiB |
+| `fraudstream-mlflow` | Deployment | `fraudstream-mlflow:5000` | 5 GiB |
+| `fraudstream-prometheus` | Deployment | `fraudstream-prometheus:9090` | 5 GiB |
+| `fraudstream-grafana` | Deployment | `fraudstream-grafana:3000` | None |
+| `fraudstream-scorer` | Deployment with autoscaler, 1 to 6 pods | `fraudstream-scorer:8000` | None |
+| `fraudstream-api` | Deployment | `fraudstream-api:8000` | None |
+| `fraudstream-create-topics`, `fraudstream-migrate` | Job | | None |
+
+The autoscaler adds scorer pods while they use more than 70% of the CPU they request. All pods share
+the consumer group `fraudstream-scorer`, so each partition, and with it each card, belongs to one pod.
 
 ## Redis keys
 

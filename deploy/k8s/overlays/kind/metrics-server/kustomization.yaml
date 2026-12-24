@@ -1,0 +1,17 @@
+# CPU usage of the pods, which the HorizontalPodAutoscaler needs and kind does not include. Separate
+# from the overlay, because it belongs in the namespace kube-system.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.2/components.yaml
+
+patches:
+  - target:
+      kind: Deployment
+      name: metrics-server
+    # The kubelet in a kind node has a self-signed certificate.
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --kubelet-insecure-tls

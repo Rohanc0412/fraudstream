@@ -256,3 +256,25 @@ The values come from the dashboard's queries over the last 30 s, with a scrape e
 | Consumer lag when the last transaction was sent | 2 |
 
 Both percentiles are interpolated within a histogram bucket (10-25 ms and 25-50 ms).
+
+## Kubernetes on kind
+
+Measured on 2026-12-23 on the same machine, with one kind node (Kubernetes 1.36.4). Single runs with
+the small champion that `make kind-up` trains on the test fixture.
+
+| Measurement | Value |
+| --- | --- |
+| `make verify-t19` without a cluster, with cached image builds, while other tests ran | 2 min 51 s |
+| `make verify-t19` with a cluster, measured on 2026-12-24 | 1 min 25 s |
+| Memory of the node, idle | 2.7 GiB |
+
+To see the autoscaler work, the 10 days of the fixture's `replay` split were sent at full speed:
+
+| Time since the start of the Job | Decisions | Scorer pods wanted | Scorer pods ready |
+| --- | --- | --- | --- |
+| 19 s | 2,258 | 1 | 1 |
+| 25 s | 3,013 | 4 | 1 |
+| 32 s | 3,271 | 4 | 4 |
+
+All 3,271 transactions got exactly one decision. The new pods were ready only when almost everything
+was scored, so this run does not show how much faster four pods are.

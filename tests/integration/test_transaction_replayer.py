@@ -15,11 +15,12 @@ import pandas as pd
 import pytest
 from confluent_kafka import Message, TopicPartition
 
-from fraudstream.clients.kafka import create_kafka_consumer
+from fraudstream.clients.kafka import create_kafka_admin_client, create_kafka_consumer
 from fraudstream.clients.postgres import apply_migrations, create_postgres_connection
 from fraudstream.settings import Settings
 from fraudstream.streaming import transaction_replayer
-from fraudstream.streaming.topics import TRANSACTIONS, Topic, create_topics, run_rpk
+from fraudstream.streaming.topics import TRANSACTIONS, Topic, create_topics
+from tests.fixtures.isolated_scorer import run_rpk
 
 pytestmark = pytest.mark.integration
 
@@ -41,7 +42,7 @@ class Replay(NamedTuple):
 def topic(monkeypatch: pytest.MonkeyPatch) -> Iterator[Topic]:
     """A new topic with the settings of the real one, which the replayer uses instead."""
     temporary = TRANSACTIONS._replace(name=f"test-transactions-{uuid4().hex}")
-    create_topics([temporary])
+    create_topics(create_kafka_admin_client(Settings()), [temporary])
     monkeypatch.setattr(transaction_replayer, "TRANSACTIONS", temporary)
     yield temporary
     run_rpk("topic", "delete", temporary.name)

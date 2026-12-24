@@ -1,24 +1,24 @@
 """Name the Kafka topics and create them: the only home of topic names and settings.
 
-The replayer, the scoring consumer and the console API import the topics from here. Creation runs
-rpk inside the Redpanda container, so the host does not need it installed.
+The replayer, the scoring consumer and the console API import the topics from here. Creation uses
+the Kafka API, so it works in the same way on the host and in a Kubernetes Job.
 
 Usage: uv run python -m fraudstream.streaming.topics
 """
 
-import json
-import subprocess
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from confluent_kafka import Producer
+from confluent_kafka import KafkaError, KafkaException, Producer
+from confluent_kafka.admin import AdminClient
+from confluent_kafka.cimpl import NewTopic
 
+from fraudstream.clients.kafka import create_kafka_admin_client
 from fraudstream.exceptions import ConfigurationError
 from fraudstream.logging_config import get_logger
+from fraudstream.settings import Settings
 
-RPK_COMMAND = ("docker", "compose", "exec", "-T", "redpanda", "rpk")
-RPK_TIMEOUT_SECONDS = 30
-METADATA_TIMEOUT_SECONDS = 10
+TIMEOUT_SECONDS = 10
 
 
 class Topic(NamedTuple):
@@ -45,45 +45,27 @@ ERROR_HEADER = "error"
 TOPICS = (TRANSACTIONS, DECISIONS, TRANSACTIONS_DLQ)
 
 
-def run_rpk(*arguments: str) -> str:
-    """Run rpk in the Redpanda container.
-
-    Args:
-        *arguments: Arguments of rpk.
-
-    Returns:
-        What rpk writes to standard output. Its errors go to the terminal.
-
-    Raises:
-        subprocess.SubprocessError: If the command fails or takes too long.
-    """
-    return subprocess.run(  # noqa: S603 - arguments come from this repository
-        [*RPK_COMMAND, *arguments],
-        stdout=subprocess.PIPE,
-        check=True,
-        encoding="utf-8",
-        timeout=RPK_TIMEOUT_SECONDS,
-    ).stdout
-
-
-def create_topics(topics: Sequence[Topic] = TOPICS) -> None:
+def create_topics(admin: AdminClient, topics: Sequence[Topic] = TOPICS) -> None:
     """Create the topics that do not exist yet; existing ones keep their messages.
 
     Args:
+        admin: Client for the broker.
         topics: Topics to create.
 
     Raises:
         ConfigurationError: If an existing topic has another number of partitions.
-        subprocess.SubprocessError: If rpk fails.
+        confluent_kafka.KafkaException: If the broker cannot be reached or rejects a topic.
     """
+    # Without a replication factor, the broker uses its own default.
+    new_topics = [NewTopic(topic.name, num_partitions=topic.partitions) for topic in topics]
+    for created in admin.create_topics(new_topics, request_timeout=TIMEOUT_SECONDS).values():
+        try:
+            created.result()
+        except KafkaException as error:
+            if error.args[0].code() != KafkaError.TOPIC_ALREADY_EXISTS:
+                raise
     for topic in topics:
-        partitions = str(topic.partitions)
-        run_rpk("topic", "create", topic.name, "--partitions", partitions, "--if-not-exists")
-
-    listing = json.loads(run_rpk("topic", "list", "--format", "json"))
-    actual = {entry["name"]: entry["partitions"] for entry in listing}
-    for topic in topics:
-        check_partition_count(topic, actual.get(topic.name, 0))
+        check_topic(admin, topic)
 
 
 def check_partition_count(topic: Topic, actual: int) -> None:
@@ -103,13 +85,13 @@ def check_partition_count(topic: Topic, actual: int) -> None:
         )
 
 
-def check_topic(producer: Producer, topic: Topic) -> None:
+def check_topic(client: Producer | AdminClient, topic: Topic) -> None:
     """Stop before a topic is used if it is not set up.
 
     Without this check, the broker would create a missing topic itself, with a single partition.
 
     Args:
-        producer: Client for the broker.
+        client: Any client for the broker.
         topic: Topic to look up.
 
     Raises:
@@ -117,13 +99,13 @@ def check_topic(producer: Producer, topic: Topic) -> None:
         confluent_kafka.KafkaException: If the broker cannot be reached.
     """
     # Lists every topic, because asking for a missing one by name would create it.
-    found = producer.list_topics(timeout=METADATA_TIMEOUT_SECONDS).topics.get(topic.name)
+    found = client.list_topics(timeout=TIMEOUT_SECONDS).topics.get(topic.name)
     check_partition_count(topic, 0 if found is None else len(found.partitions))
 
 
 def main() -> None:
     """Create every topic of the project."""
-    create_topics()
+    create_topics(create_kafka_admin_client(Settings()))
     get_logger("topics").info("topics are ready", extra={"topics": [t.name for t in TOPICS]})
 
 

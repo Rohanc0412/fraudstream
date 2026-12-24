@@ -1,4 +1,5 @@
 # Connects Grafana to Prometheus at startup. The fixed uid lets dashboards refer to it.
+# PROMETHEUS_URL is set where the container runs, because the address differs in Kubernetes.
 apiVersion: 1
 
 datasources:
@@ -6,5 +7,5 @@ datasources:
     uid: prometheus
     type: prometheus
     access: proxy
-    url: http://prometheus:9090
+    url: $PROMETHEUS_URL
     isDefault: true

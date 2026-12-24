@@ -13,10 +13,10 @@ KAGGLE := uv run kaggle
 
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
-	train train-smoke topics migrate scorer \
+	train train-smoke topics migrate scorer kind-up kind-down \
 	verify verify-stack verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
-	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18
+	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -75,6 +75,14 @@ migrate: ## Apply the database migrations that have not run yet (needs make up)
 scorer: ## Start the scoring consumer (needs make up, topics, migrate and a champion from make train)
 	docker compose up -d --build --wait scorer
 
+# MLflow prints an emoji, as in the training targets below.
+kind-up: export PYTHONUTF8 := 1
+kind-up: ## Create or update the local Kubernetes cluster and deploy everything to it (needs .env)
+	uv run python scripts/kind_up.py
+
+kind-down: ## Delete the local Kubernetes cluster and all its data
+	kind delete cluster --name fraudstream
+
 data: data/raw data/baf ## Download the Kaggle datasets, skipping folders that exist
 
 data/raw: DATASET := kartik2112/fraud-detection
@@ -107,7 +115,7 @@ train-smoke: ## Run the training pipeline on the test fixture with 3 trials, wit
 
 verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 ## Run every check that needs no running services
 
-verify-stack: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 ## Run every check that needs running services
+verify-stack: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 ## Run every check that needs running services
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -187,3 +195,7 @@ verify-t18: ## Verify the metrics, scrape targets and dashboard (needs make up a
 	docker compose restart prometheus
 	docker compose up -d --build --wait prometheus grafana scorer
 	uv run pytest -q -m integration tests/integration/test_prometheus_metrics.py
+
+verify-t19: kind-up ## Verify the Kubernetes deployment with a one-day replay as a Job (creates the cluster)
+	uv run pytest -q tests/unit/scripts/test_kind_up.py tests/unit/serving/api
+	uv run pytest -q -m e2e tests/e2e/test_kind_cluster.py

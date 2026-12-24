@@ -1,0 +1,14 @@
+# ConfigMaps with the same Grafana files that Docker Compose mounts, for deploy/k8s/base.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+configMapGenerator:
+  - name: fraudstream-grafana-datasources
+    files:
+      - provisioning/datasources/prometheus.yml
+  - name: fraudstream-grafana-dashboard-providers
+    files:
+      - provisioning/dashboards/fraudstream.yml
+  - name: fraudstream-grafana-dashboards
+    files:
+      - dashboards/scoring.json

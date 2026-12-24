@@ -6,8 +6,8 @@ shadow run and a canary, with automatic rollback.
 
 **Status:** the local service stack, client factories, event-time clock, data ingestion, time-based
 splits, the feature table, baseline training, the training pipeline with its promotion gate, the Kafka
-topics, the transaction replayer, test data and quality checks exist. Scoring and serving are not
-built yet.
+topics, the transaction replayer, the scoring consumer with shadow mode and canary routing, metrics
+and the deployment to a local Kubernetes cluster exist. The API answers only a health check yet.
 
 ## Quickstart
 
@@ -30,6 +30,7 @@ make topics                # create the Kafka topics
 make migrate               # create the database tables
 make scorer                # start the scoring consumer
 uv run python -m fraudstream.streaming.transaction_replayer --end 2020-07-02  # replay one day
+make kind-up               # or run everything in a local Kubernetes cluster (needs kind, kubectl)
 make down                  # stop the services and keep their data
 make help                  # list all commands
 ```

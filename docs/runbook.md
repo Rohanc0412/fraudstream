@@ -31,6 +31,9 @@ Run `make help` for the full list.
 | `make verify-stack` | Run every check that needs running services |
 | `make verify-t17` | Compare the scorer's features with the batch builder's |
 | `make verify-t18` | Check the metrics, the Prometheus targets and the dashboard |
+| `make kind-up` | Create or update the local Kubernetes cluster and deploy everything to it |
+| `make kind-down` | Delete that cluster and all its data |
+| `make verify-t19` | Run `make kind-up`, then check the deployment with a one-day replay |
 | `curl http://127.0.0.1:8000/metrics` | Read the scorer's metrics |
 | `docker compose restart prometheus` | Apply a change to `prometheus.yml` |
 | `uv run pytest -q -m integration` | Run the tests that need `make up`; plain `pytest` leaves them out |
@@ -97,6 +100,22 @@ clean stop, scoring pauses for up to 45 s, until Kafka gives up on the dead grou
 A dead letter with the header `source_offset` is shortened. To read the whole message, run
 `docker compose exec redpanda rpk topic consume transactions -p <partition> -o <offset> -n 1`.
 
+`make kind-up` needs Docker, kubectl, [kind](https://kind.sigs.k8s.io/) and `.env`, but not `make up`.
+It makes `kind-fraudstream` the current context of kubectl. No port of the host is used; to open a
+service, forward one, for example Grafana:
+
+```bash
+kubectl config set-context kind-fraudstream --namespace=fraudstream
+kubectl get pods,hpa
+kubectl logs deployment/fraudstream-scorer
+kubectl port-forward service/fraudstream-grafana 13000:3000  # then open http://127.0.0.1:13000
+```
+
+After a change to the code or a manifest, run `make kind-up` again. It keeps the data and the champion.
+The first champion there comes from the test fixture. To train on the real data instead, forward
+MLflow with `kubectl port-forward service/fraudstream-mlflow 15000:5000`, then run
+`MLFLOW_TRACKING_URI=http://127.0.0.1:15000 make train` in Git Bash. This needs Prefect from `make up`.
+
 To change the database schema, add the next numbered file to `migrations/` and run `make migrate`.
 Never edit a file that has been applied, because it does not run again.
 
@@ -120,8 +139,8 @@ variable is required.
 | `PROMETHEUS_URL` | Prometheus server |
 | `GRAFANA_URL` | Grafana server |
 | `CARD_ID_SALT` | Secret key that turns card numbers into `card_id` |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD` | Postgres superuser; Docker Compose only |
-| `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | Grafana login; Docker Compose only |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD` | Postgres superuser; Docker Compose and kind only |
+| `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | Grafana login; Docker Compose and kind only |
 
 ## Ports
 
@@ -196,6 +215,11 @@ The services listen on 127.0.0.1 only.
 | Cards lose their history in Redis | No update for 8 days, also while Redis is stopped | Replay from the start |
 | `make verify-t17` lists mismatches | The scorer and the batch builder differ | Fix the listed feature |
 | `no empty Redis database among` | Databases 1 to 14 all have keys | Empty one that is not needed |
+| `make kind-up` says `set ... in .env` | The variable is missing or empty | Add it to `.env` |
+| `make kind-up` waits at a rollout | A pod does not get ready | `kubectl describe pod <name>` |
+| Autoscaler shows `cpu: <unknown>` | No CPU usage has been measured yet | Wait a minute |
+| Pod in kind has `ErrImagePull` or `ImagePullBackOff` for `fraudstream-*` | Image not loaded | Run `make kind-up` |
+| New password in `.env` fails in kind | Postgres keeps the first one | `make kind-down`, `make kind-up` |
 | Fixture test fails | The CSV and its generator differ | Regenerate the fixture |
 | Hygiene check: outside the layout | The file has no place in the AGENTS.md tree | Move it |
 

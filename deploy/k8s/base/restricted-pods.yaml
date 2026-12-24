@@ -1,0 +1,20 @@
+# Security settings that every pod needs, in one place. A pod template sets only its user IDs.
+# Every pod has exactly one container, so its index is always 0.
+- op: add
+  path: /spec/template/spec/containers/0/securityContext
+  value:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+- op: add
+  path: /spec/template/spec/securityContext/runAsNonRoot
+  value: true
+- op: add
+  path: /spec/template/spec/securityContext/seccompProfile
+  value:
+    type: RuntimeDefault
+# No pod calls the Kubernetes API.
+- op: add
+  path: /spec/template/spec/automountServiceAccountToken
+  value: false

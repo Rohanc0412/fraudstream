@@ -770,6 +770,8 @@ partitions. Pauses between events are the gaps in event time divided by `--speed
 
 ## ADR-0030: Topics created with rpk, tables with numbered SQL files
 
+ADR-0036 replaces rpk with the Kafka API. The rest still applies.
+
 ### Context
 
 The topics and tables must be the same on every machine, and creating them twice must be harmless.
@@ -1014,3 +1016,65 @@ and a Prometheus container of its own.
   would still count for a partition without a commit.
 - `prometheus.yml` is read at start only, so a change needs `docker compose restart prometheus`.
 - `make verify-t18` needs a champion, because it also checks the real scorer.
+
+## ADR-0036: Topics created through the Kafka API
+
+### Context
+
+`create_topics` ran rpk with `docker compose exec`. A Kubernetes Job has no Docker, and the scorer
+image has no rpk.
+
+### Decision
+
+`create_topics` uses the admin client of `confluent-kafka`, built in `clients/kafka.py`. `make topics`
+and the Job `fraudstream-create-topics` run the same module. Existing topics are accepted, and a wrong
+number of partitions still fails.
+
+### Alternatives considered
+
+- rpk in the Job, from the Redpanda image: the topic names would need a second home in a manifest.
+- Both ways side by side: two code paths, of which each environment tests only one.
+
+### Consequences
+
+- `make topics` works with any broker that `KAFKA_BOOTSTRAP_SERVERS` names, not only the Compose stack.
+- rpk is still used by tests, to delete topics and read messages.
+
+## ADR-0037: Own manifests on kind, deployed in labelled steps
+
+### Context
+
+The whole system must run on Kubernetes locally, and later on AWS with the same manifests. The scorer
+stops at once without topics, tables or a champion, and Kubernetes would then restart it with growing
+pauses.
+
+### Decision
+
+`deploy/k8s/base` has every manifest, and `overlays/kind` only sets the image tags. The label
+`fraudstream/step` splits the resources into services, `setup` and `application`. `make kind-up`
+applies them in that order and waits after each. Between the last two it registers a champion, if there
+is none, by running the training pipeline on the test fixture from the host.
+
+The scorer scales from 1 to 6 pods at 70% CPU, because `transactions` has 6 partitions. Prometheus
+finds the pods by DNS. One patch gives every pod the settings that the `restricted` Pod Security
+Standard asks for, plus a read-only root file system.
+
+The Secrets are built from `.env` and sent to kubectl on standard input. The API has only `/healthz`.
+
+### Alternatives considered
+
+- Helm charts for Redpanda, Redis and Postgres: more features, but hundreds of settings for
+  single-node services, and other versions than in Docker Compose.
+- Init containers that wait for each dependency: no order needed, but more code in every pod, and a
+  missing champion would still need a person.
+- A training image: the champion could come from a Job, but the image would exist for this only.
+- Scaling on consumer lag with KEDA: closer to the real load than CPU, but one more operator.
+
+### Consequences
+
+- The first champion is trained on 60 days of synthetic data. It proves that the deployment works, not
+  how well fraud is found.
+- A plain `kubectl apply -k` starts everything at once, including the test replay. Use `make kind-up`.
+- The databases, Redpanda and Redis run as single pods. Losing the cluster loses the data.
+- `base/prometheus.yml` repeats the scrape jobs of the Compose file with other addresses.
+- `make kind-up` restarts the pods that use images of this repository, because the tag never changes.

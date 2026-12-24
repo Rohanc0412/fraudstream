@@ -4,7 +4,11 @@ from unittest.mock import patch
 
 import pytest
 
-from fraudstream.clients.kafka import create_kafka_consumer, create_kafka_producer
+from fraudstream.clients.kafka import (
+    create_kafka_admin_client,
+    create_kafka_consumer,
+    create_kafka_producer,
+)
 from fraudstream.settings import Settings
 
 
@@ -15,6 +19,14 @@ def test_create_kafka_producer_enables_idempotence(settings: Settings) -> None:
 
     config = producer_class.call_args.args[0]
     assert config == {"bootstrap.servers": "localhost:9092", "enable.idempotence": True}
+
+
+@pytest.mark.unit
+def test_create_kafka_admin_client_uses_configured_brokers(settings: Settings) -> None:
+    with patch("fraudstream.clients.kafka.AdminClient") as admin_class:
+        create_kafka_admin_client(settings)
+
+    assert admin_class.call_args.args[0] == {"bootstrap.servers": "localhost:9092"}
 
 
 @pytest.mark.unit

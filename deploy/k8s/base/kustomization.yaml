@@ -1,0 +1,56 @@
+# Everything that runs in the cluster, shared by all environments. An overlay sets the image tags.
+#
+# The label fraudstream/step gives the order of a first deployment: resources without it are the
+# services, then come `setup` (Jobs for topics and tables) and `application`, which needs both and a
+# champion in MLflow. `fixture-replay` runs only in `make verify-t19`. A plain kubectl apply -k would
+# start all of them at once, so use `make kind-up`. It also creates the Secrets fraudstream-postgres
+# and fraudstream-grafana from .env, which are not in Git.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: fraudstream
+
+resources:
+  - namespace.yaml
+  - redpanda.yaml
+  - redis.yaml
+  - postgres.yaml
+  - mlflow.yaml
+  - prometheus.yaml
+  - grafana.yaml
+  - ../../../observability/grafana
+  - setup-jobs.yaml
+  - scorer.yaml
+  - api.yaml
+  - fixture-replay.yaml
+
+patches:
+  - path: restricted-pods.yaml
+    target:
+      kind: Deployment|StatefulSet|Job
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: fraudstream
+
+configMapGenerator:
+  # Environment of every container that reads fraudstream.settings. The Postgres user and password
+  # come from the Secret fraudstream-postgres, as PGUSER and PGPASSWORD.
+  - name: fraudstream-settings
+    literals:
+      - KAFKA_BOOTSTRAP_SERVERS=fraudstream-redpanda:9092
+      - REDIS_URL=redis://fraudstream-redis:6379/0
+      - POSTGRES_DSN=postgresql://fraudstream-postgres:5432/fraud
+      - MLFLOW_TRACKING_URI=http://fraudstream-mlflow:5000
+      - PROMETHEUS_URL=http://fraudstream-prometheus:9090
+      - GRAFANA_URL=http://fraudstream-grafana:3000
+      # Settings requires a value, but nothing in the cluster uses Prefect yet.
+      - PREFECT_API_URL=http://fraudstream-prefect:4200/api
+      # Settings requires a value, but only ingestion uses it, so the real one stays out of here.
+      - CARD_ID_SALT=not-used-in-the-cluster
+  - name: fraudstream-postgres-init
+    files:
+      - create_databases.sql
+  - name: fraudstream-prometheus
+    files:
+      - prometheus.yml

@@ -1,10 +1,11 @@
-"""Kafka producer and consumer factories.
+"""Kafka producer, consumer and admin client factories.
 
 Upholds design rule 1: the consumer never auto-commits, so an offset is committed only after the
 decision for that event has been written.
 """
 
 from confluent_kafka import Consumer, Producer
+from confluent_kafka.admin import AdminClient
 
 from fraudstream.settings import Settings
 
@@ -21,6 +22,18 @@ def create_kafka_producer(settings: Settings) -> Producer:
     return Producer(
         {"bootstrap.servers": settings.kafka_bootstrap_servers, "enable.idempotence": True}
     )
+
+
+def create_kafka_admin_client(settings: Settings) -> AdminClient:
+    """Create a client that manages topics.
+
+    Args:
+        settings: Connection settings.
+
+    Returns:
+        A client that connects on its first request.
+    """
+    return AdminClient({"bootstrap.servers": settings.kafka_bootstrap_servers})
 
 
 def create_kafka_consumer(settings: Settings, group_id: str) -> Consumer:

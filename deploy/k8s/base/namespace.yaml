@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fraudstream
+  labels:
+    # Rejects any pod that could run as root or gain privileges.
+    pod-security.kubernetes.io/enforce: restricted
