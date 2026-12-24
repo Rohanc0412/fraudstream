@@ -14,10 +14,10 @@ KAGGLE := uv run kaggle
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
 	lint-workflows lint-dockerfiles scan-secrets audit-packages \
-	train train-smoke train-fixture topics migrate scorer kind-up kind-down \
+	train train-smoke train-fixture topics migrate scorer api load-test load-test-api fixture-table kind-up kind-down \
 	verify verify-stack verify-compose verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
-	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20
+	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -84,7 +84,7 @@ up: ## Start the local services and wait until all are healthy
 	docker compose up -d --wait
 
 down: ## Stop the local services and keep their data
-	docker compose --profile scorer down
+	docker compose --profile scorer --profile api down
 
 topics: ## Create the Kafka topics that do not exist yet (needs make up)
 	uv run python -m fraudstream.streaming.topics
@@ -94,6 +94,18 @@ migrate: ## Apply the database migrations that have not run yet (needs make up)
 
 scorer: ## Start the scoring consumer (needs make up, topics, migrate and a champion from make train)
 	docker compose up -d --build --wait scorer
+
+api: ## Start the HTTP API on port 8002 (needs make up and a champion from make train)
+	docker compose up -d --build --wait api
+
+MODE := capacity
+load-test: ## Load the scorer for 10 minutes; MODE=capacity, steady or scale-out (needs make scorer)
+	uv run python -m scripts.run_load_test --mode $(MODE)
+
+SCORE_PAYLOADS := data/processed/smoke/score_payloads.json
+load-test-api: fixture-table ## Load POST /score with k6, about 1 minute (needs make api and k6 on PATH)
+	uv run python scripts/write_score_payloads.py --input $(SMOKE_INPUT) --output $(SCORE_PAYLOADS)
+	k6 run --quiet load_tests/score_endpoint.js
 
 # MLflow prints an emoji, as in the training targets below.
 kind-up: export PYTHONUTF8 := 1
@@ -128,12 +140,14 @@ train: ## Tune, train, register and gate a model (needs make up and ingested dat
 	uv run python -m fraudstream.pipelines.training_pipeline
 
 SMOKE_INPUT := data/processed/smoke/transactions.parquet
+fixture-table: ## Ingest the test fixture (needs .env)
+	uv run python -m fraudstream.data.ingest --input tests/fixtures/sparkov_small.csv --output $(SMOKE_INPUT)
+
 OFFLINE :=
 train-smoke: OFFLINE := --offline
 train-smoke: ## Run the training pipeline on the test fixture with 3 trials, without services (needs .env)
 train-fixture: ## The same, but register the model in the MLflow server (needs make up)
-train-smoke train-fixture:
-	uv run python -m fraudstream.data.ingest --input tests/fixtures/sparkov_small.csv --output $(SMOKE_INPUT)
+train-smoke train-fixture: fixture-table
 	uv run python -m fraudstream.pipelines.training_pipeline --input $(SMOKE_INPUT) --profile fixture \
 		--trials 3 $(OFFLINE)
 
@@ -141,7 +155,7 @@ verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify
 
 verify-stack: verify-compose verify-t19 ## Run every check that needs running services
 
-verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
+verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -228,3 +242,12 @@ verify-t19: kind-up ## Verify the Kubernetes deployment with a one-day replay as
 
 verify-t20: lint-workflows ## Verify the GitHub Actions workflows and the check of pull request commits
 	uv run pytest -q tests/unit/scripts/verify/test_check_commit_message.py
+
+verify-t21: ## Verify POST /score and a 1-minute load test per mode (needs make up, a champion and k6 on PATH)
+	uv run pytest -q tests/unit/serving/api tests/unit/scripts/test_run_load_test.py \
+		tests/unit/scripts/test_scorer_group.py tests/unit/scripts/test_prometheus_queries.py \
+		tests/unit/scripts/test_write_score_payloads.py
+	docker compose restart prometheus
+	docker compose up -d --build --wait prometheus scorer api
+	uv run pytest -q -m integration tests/integration/test_load_test.py
+	$(MAKE) --no-print-directory load-test-api

@@ -1188,3 +1188,123 @@ commit SHA as the only tag. The arm64 build runs in the QEMU emulator. The login
 - A new Python package without an arm64 wheel would be compiled in the emulator, which is slow.
 - Layers are cached per image in the GitHub Actions cache, which GitHub limits to 10 GB per repository
   by default.
+
+## ADR-0040: POST /score reads only and shares one function with the consumer
+
+### Context
+
+A single transaction must be scored over HTTP, for load tests and later for the console. It has to
+give the consumer's answer, but there may be only one writer of decisions and card states
+(ADR-0001).
+
+### Decision
+
+The steps from the card state to the decision are one function, `score_transaction` in
+`serving/model_router.py`. The consumer and `POST /score` both call it. The API reads the card
+state and the rollout controls from Redis and the models from MLflow, and stores nothing.
+
+The API loads the models before it accepts requests and stops if there is no champion, like the
+scorer. Its container therefore starts by name only (`make api`), and its image has the scorer's
+packages without the Kafka and Postgres clients.
+
+### Alternatives considered
+
+- Send the request to Kafka and wait for the decision: tests the whole path, but ties an HTTP
+  request to the length of the queue.
+- Let the API update the card state: a client could then change later decisions, and two writers
+  could overwrite each other's state.
+
+### Consequences
+
+- A request can be repeated, and a load test of the API leaves nothing behind.
+- Two requests for the same card do not see each other, only what the stream has processed.
+- The API image is about as large as the scorer's, and `/healthz` answers only once a model is
+  loaded.
+- There is no login yet, so the port is published on 127.0.0.1 only.
+
+## ADR-0041: Load test with a bounded queue and new IDs
+
+### Context
+
+The load test must show how many events per second the scorer sustains over 10 minutes, and that
+the lag is below 100 within 60 s after the replay. At full speed the replayer sends about 44,500
+events per second (ADR-0029), and one scorer handles about 150. The whole `replay` split would be
+sent within seconds and leave a queue of almost an hour. Repeated transactions are skipped, so a
+second run would measure only the duplicate check.
+
+### Decision
+
+`scripts/run_load_test.py` sends without pauses, but holds back while `max_lag` (1,000) of its
+events wait. The scorer is always busy, so the rate of decisions is its capacity. The split is
+repeated until the time is over. Each pass gets new transaction and card IDs. At the end the script
+waits until the last event is scored, then deletes everything stored for them.
+
+Prometheus gives the rate, the p99 latency and the peak lag, for the exact time of the replay. The
+queries for latency and lag come from the dashboard file. The 60 s limit after the replay is
+checked with offsets from the broker, because Prometheus is up to 15 s late.
+
+`load_tests/score_endpoint.js` uses an open model (`ramping-arrival-rate`): a slow API gets no
+fewer requests.
+
+### Alternatives considered
+
+- Sending everything at once: the lag would then need about an hour, not 60 s, and p99 would only
+  show the end of the last histogram bucket.
+- A fixed rate below the capacity: a useful latency, but the capacity must be known first. Added later
+  as a mode of its own (ADR-0042).
+- The isolated scorer of the tests: no test data in the real tables, but Prometheus does not scrape
+  it.
+
+### Consequences
+
+- p99 latency and peak lag follow from `max_lag`: an event waits behind up to 1,000 others. They
+  show the behaviour of a full queue, not the latency at normal load, which is in the results as
+  well.
+- The recovery time shows that the scorer drains a queue of `max_lag`, not of any size.
+- p99 is interpolated within a histogram bucket. The histogram has extra buckets from 5 to 20 s for
+  this, because one bucket from 10 to 30 s gave no useful value.
+- The latency at normal load needs a run of its own (ADR-0042).
+- Labels are not written, because the scorer does not read them.
+- The Kafka messages of a test stay on the topics.
+- k6 must be installed on the host, and CI installs it for `make verify-compose`.
+
+## ADR-0042: Separate load test modes for capacity, latency and scale-out
+
+### Context
+
+The capacity run (ADR-0041) keeps 1,000 events waiting, so its p99 is mostly time in the queue. It
+says nothing about the latency at normal load, or about what more scorers would add.
+
+### Decision
+
+`make load-test` takes a `MODE`; all modes write to one table.
+
+- `capacity` is the run of ADR-0041 and the default.
+- `steady` sends `steady_rate` events per second, evenly spaced: 100, about 65% of the capacity. Each
+  event has its own due time, so the sender keeps to the rate when the scorer is slow. Its p99 is the
+  latency to quote.
+- `scale-out` repeats the capacity run with three containers of the Compose service `scorer`. They
+  share a consumer group, so each gets two of the six partitions. The test starts only once all three
+  have partitions and Prometheus scrapes all three.
+
+Prometheus finds the scorers by DNS, as in Kubernetes. A fixed address would reach only one of the
+three per scrape and mix their counters. The host port is a variable, because three containers cannot
+share port 8000. The latency histogram has finer buckets from 10 to 100 ms for the steady run.
+
+### Alternatives considered
+
+- A rate computed from the last capacity run: fits any machine, but two runs would then not have the
+  same load.
+- A Compose service per scorer: fixed ports and addresses, but the same definition three times.
+- The queue limit times three for three scorers: the same wait per scorer, but the limit is then not
+  the same in both capacity runs.
+
+### Consequences
+
+- On a machine that sustains less than 100 events per second, the steady run shows a growing lag.
+  Lower `steady_rate` there.
+- The cards are not spread evenly over the partitions, so with three scorers the queue gathers at
+  the busiest one and the others can run out of work. The result is what the group sustains, not
+  three times one scorer.
+- While no scorer runs, Prometheus has no target for it, instead of one that is down.
+- A scale-out run restarts the scorer twice, which also resets its event-time clock.

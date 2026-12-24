@@ -9,6 +9,7 @@ import pytest
 from fakeredis import FakeRedis
 from redis.client import Pipeline
 
+from fraudstream.features import state_store
 from fraudstream.features.feature_engineering import CardState
 from fraudstream.features.state_store import InMemoryStore, RedisStore, StateStore, process
 
@@ -117,3 +118,17 @@ def test_put_processed_failing_transaction_changes_nothing(
         store.put_processed("a", STATE, "t1")
 
     assert redis_client.keys() == []
+
+
+@pytest.mark.unit
+def test_redis_store_delete_forgets_only_the_given_cards_and_transactions(
+    redis_client: FakeRedis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(state_store, "DELETE_BATCH_SIZE", 2)
+    store = RedisStore(redis_client)
+    for name in ("a", "b", "c"):
+        store.put_processed(name, STATE, f"txn-{name}")
+
+    store.delete(["a", "b"], ["txn-a", "txn-b"])
+
+    assert set(redis_client.keys()) == {"card:c", "processed:txn-c"}

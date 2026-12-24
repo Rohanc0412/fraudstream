@@ -4,3 +4,10 @@ labels:
 # Prometheus metrics endpoints.
 metrics:
   scorer_port: 8000 # Port on which the scoring consumer serves /metrics
+# Load test of the scoring consumer, scripts/run_load_test.py.
+load_test:
+  max_lag: 1000 # The replay pauses while this many of its transactions wait to be scored
+  settled_lag: 100 # Lag below which the scorer counts as caught up
+  settle_seconds: 60 # Longest time from the end of the replay until the scorer has caught up
+  steady_rate: 100 # Events per second in the mode steady; about 65% of what one scorer sustains
+  scale_out_scorers: 3 # Scorer containers in the mode scale-out; at most one per partition

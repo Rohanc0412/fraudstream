@@ -146,20 +146,25 @@ jobs:
           # The checked-out folder, which has .env; the default is a fresh clone without it.
           source: .
           files: docker-compose.yml
-          targets: mlflow,scorer
+          targets: mlflow,scorer,api
           set: |
             *.output=type=cacheonly
             mlflow.cache-from=type=gha,scope=parity-mlflow
             mlflow.cache-to=type=gha,scope=parity-mlflow,mode=max
             scorer.cache-from=type=gha,scope=parity-scorer
             scorer.cache-to=type=gha,scope=parity-scorer,mode=max
+            api.cache-from=type=gha,scope=parity-api
+            api.cache-to=type=gha,scope=parity-api,mode=max
+      - uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
+        with:
+          k6-version: 2.4.0
       - run: make up
       # The scorer does not start without a champion.
       - run: make train-fixture
       - run: make verify-compose
       - name: Show the logs of the services
         if: failure()
-        run: docker compose --profile scorer logs --tail=200
+        run: docker compose --profile scorer --profile api logs --tail=200
 
   smoke-train:
     runs-on: ubuntu-24.04

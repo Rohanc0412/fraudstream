@@ -7,7 +7,12 @@ shadow run and a canary, with automatic rollback.
 **Status:** the local service stack, client factories, event-time clock, data ingestion, time-based
 splits, the feature table, baseline training, the training pipeline with its promotion gate, the Kafka
 topics, the transaction replayer, the scoring consumer with shadow mode and canary routing, metrics
-and the deployment to a local Kubernetes cluster exist. The API answers only a health check yet.
+and the deployment to a local Kubernetes cluster exist. The API scores single
+transactions; it has no login yet.
+
+**Latency:** at a steady 100 events per second, a decision takes 18 ms (p50) and 43 ms (p99) from
+sending the transaction to the stored decision. One scorer sustains 159 events per second, three
+sustain 422. These are 10-minute runs on a laptop; see [Load test](docs/results.md#load-test).
 
 ## Quickstart
 
@@ -29,7 +34,10 @@ make train                 # tune, train, register and gate a model
 make topics                # create the Kafka topics
 make migrate               # create the database tables
 make scorer                # start the scoring consumer
+make api                   # start the HTTP API on port 8002
 uv run python -m fraudstream.streaming.transaction_replayer --end 2020-07-02  # replay one day
+make load-test             # measure the scorer's throughput for 10 minutes
+make load-test MODE=steady # measure the latency at 100 events per second
 make kind-up               # or run everything in a local Kubernetes cluster (needs kind, kubectl)
 make down                  # stop the services and keep their data
 make help                  # list all commands

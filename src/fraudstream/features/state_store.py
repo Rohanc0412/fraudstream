@@ -6,6 +6,7 @@ Feature logic stays in feature_engineering.py; this module only loads and saves 
 """
 
 import json
+from collections.abc import Iterable
 from typing import Any, Protocol
 
 from redis import Redis
@@ -23,6 +24,8 @@ from fraudstream.features.feature_engineering import (
 STATE_TTL_SECONDS = LONGEST_WINDOW + HOURS_PER_DAY * SECONDS_PER_HOUR
 # 14 days, in wall-clock time: how long a repeated transaction is recognised.
 PROCESSED_TTL_SECONDS = 14 * HOURS_PER_DAY * SECONDS_PER_HOUR
+# Keys per command, because Redis serves nobody else while it runs one.
+DELETE_BATCH_SIZE = 1_000
 
 
 class StateStore(Protocol):
@@ -112,6 +115,17 @@ class RedisStore:
             _set_state(transaction, card_id, state)
             transaction.set(_build_processed_key(trans_num), 1, ex=PROCESSED_TTL_SECONDS)
             transaction.execute()
+
+    def delete(self, card_ids: Iterable[str], trans_nums: Iterable[str]) -> None:
+        """Forget cards and processed transactions, such as those of a load test.
+
+        Args:
+            card_ids: Cards whose state is deleted.
+            trans_nums: Transactions that would count as new again.
+        """
+        keys = [*map(_build_key, card_ids), *map(_build_processed_key, trans_nums)]
+        for start in range(0, len(keys), DELETE_BATCH_SIZE):
+            self._client.delete(*keys[start : start + DELETE_BATCH_SIZE])
 
 
 # Any: see compute_features.

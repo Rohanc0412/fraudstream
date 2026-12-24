@@ -10,6 +10,18 @@ x-healthcheck: &healthcheck
   # Probe often while starting, so `docker compose up --wait` returns soon after a service is ready.
   start_interval: 2s
 
+# Connections of the containers that run this repository's code.
+x-settings: &settings
+  KAFKA_BOOTSTRAP_SERVERS: redpanda:29092
+  REDIS_URL: redis://redis:6379/0
+  POSTGRES_DSN: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/fraud
+  MLFLOW_TRACKING_URI: http://mlflow:5000
+  PREFECT_API_URL: http://prefect:4200/api
+  PROMETHEUS_URL: http://prometheus:9090
+  GRAFANA_URL: http://grafana:3000
+  # Settings requires a value, but only ingestion uses it, so the real one stays out of here.
+  CARD_ID_SALT: not-used-by-the-containers
+
 services:
   redpanda:
     image: redpandadata/redpanda:v26.3.2
@@ -97,18 +109,10 @@ services:
     build:
       context: .
       dockerfile: deploy/docker/scorer.Dockerfile
-    environment:
-      KAFKA_BOOTSTRAP_SERVERS: redpanda:29092
-      REDIS_URL: redis://redis:6379/0
-      POSTGRES_DSN: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/fraud
-      MLFLOW_TRACKING_URI: http://mlflow:5000
-      PREFECT_API_URL: http://prefect:4200/api
-      PROMETHEUS_URL: http://prometheus:9090
-      GRAFANA_URL: http://grafana:3000
-      # Settings requires a value, but only ingestion uses it, so the real one stays out of here.
-      CARD_ID_SALT: not-used-by-the-scorer
+    environment: *settings
     ports:
-      - "127.0.0.1:8000:8000"
+      # Several scorers cannot share port 8000. With an empty SCORER_HOST_PORT, each gets a free one.
+      - "127.0.0.1:${SCORER_HOST_PORT-8000}:8000"
     # Any error stops the scorer before it commits; a restart then retries the same event.
     restart: unless-stopped
     depends_on:
@@ -128,6 +132,28 @@ services:
         - python
         - -c
         - import urllib.request as r; r.urlopen('http://127.0.0.1:8000/metrics', timeout=4)
+
+  # Starts only by name (`make api`), because it needs a champion too.
+  api:
+    profiles: [api]
+    build:
+      context: .
+      dockerfile: deploy/docker/api.Dockerfile
+    environment: *settings
+    ports:
+      - "127.0.0.1:8002:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request as r; r.urlopen('http://127.0.0.1:8000/healthz', timeout=4)
 
   prefect:
     image: prefecthq/prefect:3.9.8-python3.12

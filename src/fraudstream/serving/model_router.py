@@ -1,6 +1,7 @@
 """Choose the model for a transaction and turn its score into a decision.
 
-Runs in the scorer between the features and the decision row. The canary share and the shadow switch
+Runs in the scorer between the card state and the decision row, and in the API for POST /score, so
+both give the same answer for the same card state. The canary share and the shadow switch
 come from Redis, so a rollout changes without a restart. It upholds two design rules: canary routing
 depends only on the hash of trans_num, so a retry takes the same path; and the thresholds come from
 the tags of the model version that gave the score.
@@ -10,13 +11,15 @@ import hashlib
 from pathlib import Path
 from typing import NamedTuple
 
+import pandas as pd
 import yaml
 from redis import Redis
 
-from fraudstream.data.event_models import Decision, ModelRole
+from fraudstream.data.event_models import Decision, DecisionEvent, ModelRole, TransactionEvent
 from fraudstream.exceptions import ConfigurationError
+from fraudstream.features.feature_engineering import CardState, compute_features
 from fraudstream.registry.model_aliases import CHALLENGER, CHAMPION
-from fraudstream.registry.model_loader import LiveModels, LoadedModel
+from fraudstream.registry.model_loader import LiveModels, LoadedModel, score
 
 ROLLOUT_CONFIG_PATH = Path("config/rollout.yaml")
 CANARY_PCT_KEY = "rollout:canary_pct"
@@ -143,18 +146,66 @@ def pick_model(
     return CHAMPION, models.champion
 
 
-def decide(score: float, model: LoadedModel) -> Decision:
+def decide(fraud_score: float, model: LoadedModel) -> Decision:
     """Turn a score into a decision.
 
     Args:
-        score: Fraud score from the model.
+        fraud_score: Fraud score from the model.
         model: Model that gave the score; its thresholds apply.
 
     Returns:
         ``decline`` or ``review`` from the threshold of that name upwards, otherwise ``approve``.
     """
-    if score >= model.decline_threshold:
+    if fraud_score >= model.decline_threshold:
         return "decline"
-    if score >= model.review_threshold:
+    if fraud_score >= model.review_threshold:
         return "review"
     return "approve"
+
+
+def make_decision(
+    event: TransactionEvent,
+    features: dict[str, float | str],
+    role: ModelRole,
+    model: LoadedModel,
+) -> DecisionEvent:
+    """Score a transaction with one model and apply the thresholds of that model.
+
+    Args:
+        event: Transaction to score.
+        features: Output of compute_features for it.
+        role: Alias through which the model is live.
+        model: Model to score with.
+
+    Returns:
+        The decision, not stored yet.
+    """
+    fraud_score = float(score(model.booster, pd.DataFrame([features]))[0])
+    return DecisionEvent(
+        trans_num=event.trans_num,
+        ts=event.ts,
+        features=features,
+        score=fraud_score,
+        decision=decide(fraud_score, model),
+        model_version=model.version,
+        model_role=role,
+    )
+
+
+def score_transaction(
+    event: TransactionEvent, state: CardState, models: LiveModels, canary_pct: int
+) -> DecisionEvent:
+    """Compute the features of a transaction and let the right model decide it. Stores nothing.
+
+    Args:
+        event: Transaction to score.
+        state: State of its card before this transaction; not modified.
+        models: Models that are live now.
+        canary_pct: Share of transactions for the challenger, 0 to 100.
+
+    Returns:
+        The decision, with the features behind it.
+    """
+    features = compute_features(event.model_dump(), state)
+    role, model = pick_model(event.trans_num, models, canary_pct)
+    return make_decision(event, features, role, model)

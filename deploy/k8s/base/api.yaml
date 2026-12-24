@@ -34,14 +34,27 @@ spec:
       containers:
         - name: api
           image: fraudstream-api
+          envFrom:
+            - configMapRef: { name: fraudstream-settings }
           ports:
             - name: http
               containerPort: 8000
           resources:
-            requests: { cpu: 50m, memory: 96Mi }
-            limits: { cpu: 500m, memory: 256Mi }
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          # It answers once the models are loaded.
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 3
+            failureThreshold: 60
           readinessProbe:
             httpGet: { path: /healthz, port: http }
           livenessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 20
+          volumeMounts:
+            # MLflow downloads the models to this folder.
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}

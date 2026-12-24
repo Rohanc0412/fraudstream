@@ -944,6 +944,15 @@ dependencies = [
 [package.dev-dependencies]
 api = [
     { name = "fastapi" },
+    { name = "lightgbm" },
+    { name = "mlflow" },
+    { name = "pandas" },
+    { name = "pandera" },
+    { name = "prometheus-client" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pyyaml" },
+    { name = "redis" },
     { name = "uvicorn" },
 ]
 dev = [
@@ -978,6 +987,17 @@ scorer = [
     { name = "pyyaml" },
     { name = "redis" },
 ]
+scoring = [
+    { name = "lightgbm" },
+    { name = "mlflow" },
+    { name = "pandas" },
+    { name = "pandera" },
+    { name = "prometheus-client" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pyyaml" },
+    { name = "redis" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1005,6 +1025,15 @@ requires-dist = [
 [package.metadata.requires-dev]
 api = [
     { name = "fastapi", specifier = ">=0.165.2" },
+    { name = "lightgbm", specifier = ">=4.7.0" },
+    { name = "mlflow", specifier = ">=3.19.0" },
+    { name = "pandas", specifier = "==3.0.6" },
+    { name = "pandera", specifier = ">=0.37.1" },
+    { name = "prometheus-client", specifier = ">=0.27.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pydantic-settings", specifier = ">=2.16.4" },
+    { name = "pyyaml", specifier = ">=6.0.5" },
+    { name = "redis", specifier = ">=8.2.1" },
     { name = "uvicorn", specifier = ">=0.58.0" },
 ]
 dev = [
@@ -1034,6 +1063,17 @@ scorer = [
     { name = "pandera", specifier = ">=0.37.1" },
     { name = "prometheus-client", specifier = ">=0.27.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pydantic-settings", specifier = ">=2.16.4" },
+    { name = "pyyaml", specifier = ">=6.0.5" },
+    { name = "redis", specifier = ">=8.2.1" },
+]
+scoring = [
+    { name = "lightgbm", specifier = ">=4.7.0" },
+    { name = "mlflow", specifier = ">=3.19.0" },
+    { name = "pandas", specifier = "==3.0.6" },
+    { name = "pandera", specifier = ">=0.37.1" },
+    { name = "prometheus-client", specifier = ">=0.27.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pyyaml", specifier = ">=6.0.5" },

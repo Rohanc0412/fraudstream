@@ -4,14 +4,15 @@ Purpose: explain the components, how data moves between them, and what is built 
 
 ## Data flow
 
-This is the target design. Ingestion, table validation, the time split, baseline training, the local
-services, client factories, settings, logging and the event-time clock exist today. The features
-from card history and the stores for card state exist too. The batch feature builder uses them to
-write the feature table. The transaction replayer sends the `replay` split to Kafka and stores its
-labels in Postgres; nothing reads the labels yet. The scoring consumer reads the transactions and
-writes a decision for each. In shadow mode it also stores what the challenger would have decided.
-The training pipeline reads that table, registers a model version and makes it the champion if it
-passes the promotion gate. Baseline training logs a run to MLflow for comparison and registers
+This is the target design. Ingestion, table validation, the time split, baseline training, the
+local services, client factories, settings, logging and the event-time clock exist today. The
+features from card history and the stores for card state exist too. The batch feature builder uses
+them to write the feature table. The transaction replayer sends the `replay` split to Kafka and
+stores its labels in Postgres; nothing reads the labels yet. The scoring consumer reads the
+transactions and writes a decision for each. In shadow mode it also stores what the challenger
+would have decided. The API scores single transactions in the same way, but stores nothing. The
+training pipeline reads the feature table, registers a model version and makes it the champion if
+it passes the promotion gate. Baseline training logs a run to MLflow for comparison and registers
 nothing.
 
 ```mermaid
@@ -26,6 +27,8 @@ flowchart LR
     replayer -->|labels| postgres
     scorer <-->|card state, rollout controls| redis[(Redis)]
     registry[MLflow registry] -->|champion, challenger| scorer
+    redis -->|card state, rollout controls| api[API: POST /score]
+    registry -->|champion, challenger| api
     scorer -->|decision rows, shadow scores| postgres[(Postgres)]
     scorer -->|decisions topic| console[Console API]
     scorer -->|invalid messages| dlq[transactions.dlq]
@@ -101,10 +104,17 @@ is safe to repeat ([ADR-0031](decisions.md)).
 | Invalid and too large | If that does not fit into Kafka's size limit: the first 10,000 bytes, `error` and the headers `source_topic`, `source_partition`, `source_offset` and `source_bytes` |
 | Metrics | Port 8000, path `/metrics`; see [Metrics](#metrics) |
 
+## Scoring over HTTP
+
+`POST /score` and the scoring consumer both call `score_transaction` in
+`src/fraudstream/serving/model_router.py`: compute features, pick the model, score, decide. The API
+only reads Redis and the registry, so the consumer stays the one writer of decisions and card
+states. The request format is on the [API](api.md#scoring-endpoints) page.
+
 ## Metrics
 
-Prometheus scrapes the scorer and Redpanda every 15 s. Every metric of the scorer is defined in
-`src/fraudstream/monitoring/metrics.py`.
+Prometheus scrapes Redpanda and every scorer container, found by DNS, every 15 s. Every metric of
+the scorer is defined in `src/fraudstream/monitoring/metrics.py`.
 
 | Metric | Type | Meaning |
 | --- | --- | --- |
@@ -117,7 +127,7 @@ Prometheus scrapes the scorer and Redpanda every 15 s. Every metric of the score
 
 The kinds of error are `shadow_scoring` (the challenger failed in shadow mode), `challenger_load` (it
 could not be loaded) and `model_refresh` (the aliases or the champion could not be read). Any other
-error stops the scorer, so it shows as a target that is down and as growing lag.
+error stops the scorer, so it shows as a target that is down or missing and as growing lag.
 
 The Grafana dashboard Scoring shows latency (p99 and p50), consumer lag, decisions by type and the
 error rate. Its file is `observability/grafana/dashboards/scoring.json`. The lag is the end offset of
@@ -151,7 +161,8 @@ each partition minus the offset that the group `fraudstream-scorer` has committe
 | Client factories | `src/fraudstream/clients/` | Built |
 | Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
 | Local services | `docker-compose.yml` | Built |
-| API | `src/fraudstream/serving/api/app.py` | Health check only |
+| API | `src/fraudstream/serving/api/` | Health check and `POST /score`; no login yet |
+| Load tests | `scripts/run_load_test.py`, `load_tests/score_endpoint.js` | Built |
 | Kubernetes manifests | `deploy/k8s/` | Built for kind |
 | CI and image builds | `.github/workflows/` | Built |
 | Event-time clock | `src/fraudstream/sim_clock.py` | Built |
@@ -161,7 +172,8 @@ each partition minus the offset that the group `fraudstream-scorer` has committe
 
 ## Local services
 
-`make up` starts these containers, except the scorer, which `make scorer` starts. They reach each
+`make up` starts these containers, except the scorer and the API, which `make scorer` and
+`make api` start. They reach each
 other by service name; programs on the host use the published ports, which are open on 127.0.0.1
 only.
 
@@ -173,6 +185,7 @@ only.
 | MLflow | Tracking server, model registry and artifact proxy | `mlflow:5000` | `mlflow-artifacts` |
 | Prefect | Pipeline scheduling and run history | `prefect:4200` | `prefect-data` |
 | Scorer | Scoring consumer, metrics on port 8000 | `scorer:8000` | None |
+| API | `POST /score` | `api:8000` | None |
 | Prometheus | Scrapes itself, Redpanda and the scorer | `prometheus:9090` | `prometheus-data` |
 | Grafana | Dashboards from Git, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
 

@@ -23,6 +23,12 @@ Run `make help` for the full list.
 | `uv run python -m fraudstream.streaming.transaction_replayer` | Replay the `replay` split to Kafka |
 | `make scorer` | Build and start the scoring consumer in a container |
 | `docker compose stop scorer` | Stop the scoring consumer; it continues where it stopped |
+| `make api` | Build and start the HTTP API in a container |
+| `make load-test` | Measure the capacity of one scorer for 10 minutes and append a row to `docs/results.md` |
+| `make load-test MODE=steady` | The same at 100 events per second, for the latency at normal load |
+| `make load-test MODE=scale-out` | The capacity of 3 scorers; one is left afterwards |
+| `make load-test-api` | Load `POST /score` with k6 for 1 minute |
+| `make verify-t21` | Check `POST /score`, a 1-minute load test per mode and the k6 script |
 | `make train-baseline` | Train the baseline and log it to the MLflow server |
 | `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
 | `make train` | Tune, train, register and gate a model; `--trials` sets the number of trials |
@@ -41,7 +47,7 @@ Run `make help` for the full list.
 | `uv run pytest -q -m integration` | Run the tests that need `make up`; plain `pytest` leaves them out |
 | `docker compose logs <service>` | Read the logs of one service |
 | `docker compose build mlflow` | Rebuild the MLflow image after `uv.lock` changes |
-| `docker compose --profile scorer down --volumes` | Stop the services and delete all their data |
+| `docker compose --profile scorer --profile api down --volumes` | Stop the services and delete all their data |
 | `make lint-workflows` | Check the GitHub Actions workflows with actionlint |
 | `make lint-dockerfiles` | Check every Dockerfile with hadolint; needs Docker |
 | `make scan-secrets` | Search every commit for secrets with gitleaks |
@@ -94,6 +100,31 @@ stop. The scorer reads both keys every 100 events, so a change waits for up to 9
 a restart. Both need a version with the alias `challenger`.
 
 Shadow mode needs the table `shadow_scores`: run `make migrate` before `make scorer`.
+
+`make load-test` needs `make scorer` and a scorer that has caught up. `MODE=scale-out` starts two
+more scorers with `docker compose up --scale scorer=3` and removes them at the end, also after an
+error. If the script is killed, run `make scorer` to get back to one. While several run, each has a
+random port on the host (`docker compose ps scorer`), because they cannot share 8000. For a short
+run on the test fixture that leaves the docs alone, run `make fixture-table`, copy
+`docs/results.md` to another file and name the copy:
+
+```bash
+uv run python -m scripts.run_load_test --mode steady --duration 60s --profile fixture \
+  --input data/processed/smoke/transactions.parquet --results <copy>
+```
+
+The test uses the real topics and tables, with IDs that start with `load-`. It deletes its
+decisions, shadow scores and Redis keys at the end, but its messages stay on `transactions` and
+`decisions`. If the script is killed, delete its rows with `DELETE FROM decisions WHERE
+starts_with(trans_num, 'load-')`; its Redis keys expire by themselves. The scorer's event-time
+clock keeps the latest day of the test until `docker compose restart scorer`. The limits are under
+`load_test` in `config/monitoring.yaml`.
+
+`make load-test-api` needs `make api` and
+[k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) on PATH; on Windows, run `winget
+install GrafanaLabs.k6`. Set another rate or length with environment variables: `TARGET_RPS=150
+RAMP=10s HOLD=60s make load-test-api`. It fails if more than 1% of the checks fail or if the API is
+too slow for the rate.
 
 The dashboard is at <http://127.0.0.1:3000/d/fraudstream-scoring>; log in with the Grafana user from
 `.env`. To change it, edit `observability/grafana/dashboards/scoring.json`. Grafana loads the file
@@ -182,6 +213,7 @@ The services listen on 127.0.0.1 only.
 | 6379 | Redis |
 | 8000 | Scorer metrics, at `/metrics` |
 | 8001 | `make docs-serve` |
+| 8002 | HTTP API |
 | 9090 | Prometheus |
 | 9092 | Redpanda (Kafka API) |
 
@@ -228,6 +260,12 @@ The services listen on 127.0.0.1 only.
 | Latency is empty during a replay | All its transactions were processed before | Replay other days |
 | Scorer logs `cannot refresh models` | MLflow is away, or the champion is broken | Fix it; old models score on |
 | Scorer logs `cannot load challenger` | A tag or the model file is missing | Move the alias; the champion scores |
+| `make api` fails, log says `has no champion` | No model is registered | Run `make train` |
+| `LoadTestError`: cannot scrape redpanda | Prometheus has just started, or Redpanda is down | Run `make up`, try again |
+| `LoadTestError`: the test needs 1 scorer(s) | None or several are running, or Prometheus has an old configuration | Run `make scorer` and `docker compose restart prometheus` |
+| `LoadTestError`: still has older transactions | The scorer has not caught up | Wait, then try again |
+| `LoadTestError`: lag is ... after 60 s | The scorer is stuck, or another program uses the processor | Read its log, stop the program; once the lag is 0, delete the rows of the test |
+| k6 says thresholds on `dropped_iterations` have been crossed | The API is too slow for `TARGET_RPS` | Lower it |
 | Prefect cannot connect to port 4200 | Prefect is not running | Run `make up`, or add `--offline` |
 | `null` metrics in `slices.json` | The slice has one class only | None needed (ADR-0025) |
 | `ConfigurationError`: topic has 0 partitions | The topic does not exist | Run `make topics` |
@@ -254,8 +292,8 @@ The services listen on 127.0.0.1 only.
 | Hygiene check: outside the layout | The file has no place in the AGENTS.md tree | Move it |
 
 Postgres reads its user, password and init script only when its volume is empty. To apply a change,
-run `docker compose --profile scorer down --volumes` and then `make up`. This deletes the data of
-every service.
+run `docker compose --profile scorer --profile api down --volumes` and then `make up`. This deletes
+the data of every service.
 
 `make topics` never changes a topic that exists. To give one the right number of partitions, run
 `docker compose exec redpanda rpk topic delete <topic>` and then `make topics`. This deletes its

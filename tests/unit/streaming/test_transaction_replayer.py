@@ -16,6 +16,7 @@ from fraudstream.exceptions import ConfigurationError, DataValidationError, Even
 from fraudstream.streaming import transaction_replayer
 from fraudstream.streaming.topics import TRANSACTIONS
 from fraudstream.streaming.transaction_replayer import (
+    assign_new_ids,
     build_events,
     load_label_delay,
     parse_speed,
@@ -158,3 +159,16 @@ def test_parse_speed_valid_text_returns_speed(text: str, speed: float | None) ->
 def test_parse_speed_invalid_text_raises(text: str) -> None:
     with pytest.raises(argparse.ArgumentTypeError, match="positive number"):
         parse_speed(text)
+
+
+def test_assign_new_ids_keeps_rows_and_groups_them_by_new_cards(clean: pd.DataFrame) -> None:
+    rows = clean.head(100)
+
+    renamed = assign_new_ids(rows, "run-1")
+
+    ids = ["trans_num", "card_id"]
+    pd.testing.assert_frame_equal(renamed.drop(columns=ids), rows.drop(columns=ids))
+    pairs = set(zip(rows["card_id"], renamed["card_id"], strict=True))
+    assert len(pairs) == rows["card_id"].nunique() == renamed["card_id"].nunique()
+    assert not set(renamed["card_id"]) & set(rows["card_id"])
+    assert len(list(build_events(renamed))) == 100

@@ -81,7 +81,7 @@ def read_dashboard_queries(scorer: Scorer) -> dict[tuple[str, str], str]:
 def isolated_prometheus(scorer: Scorer, tmp_path: Path) -> Iterator[str]:
     """URL of a Prometheus with the real configuration, but this scorer as target."""
     config = PROMETHEUS_CONFIG.read_text(encoding="utf-8")
-    for old, new in (("scorer:8000", f"{scorer.container}:8000"), ("15s", "1s")):
+    for old, new in (("names: [scorer]", f"names: [{scorer.container}]"), ("15s", "1s")):
         assert config.count(old) == 1
         config = config.replace(old, new)
     path = tmp_path / "prometheus.yml"
