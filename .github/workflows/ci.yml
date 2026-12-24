@@ -1,0 +1,178 @@
+# Checks every pull request and every push to main. Each job runs the Makefile target that a
+# developer runs, so a red job can be reproduced locally. Docs: ADR-0038 in docs/decisions.md.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run of the old one; runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  # The version that the Dockerfiles use.
+  UV_VERSION: 0.14.0
+  # Never resolve again in CI: fail if uv.lock does not match pyproject.toml.
+  UV_LOCKED: "1"
+
+defaults:
+  run:
+    # Naming Bash turns on pipefail.
+    shell: bash
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-lint-${{ hashFiles('.pre-commit-config.yaml') }}
+      - run: uv sync
+      - run: make lint
+      - run: make lint-dockerfiles
+        if: ${{ !cancelled() }}
+      - run: make lint-workflows
+        if: ${{ !cancelled() }}
+
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # gitleaks reads every commit, because a secret stays in the history after its removal.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-security-${{ hashFiles('.pre-commit-config.yaml') }}
+      - run: uv sync
+      - run: make scan-secrets
+      - run: make audit-packages
+        if: ${{ !cancelled() }}
+      # Starts to run by itself when the frontend is added.
+      - run: npm audit --audit-level=high
+        if: ${{ !cancelled() && hashFiles('frontend/package-lock.json') != '' }}
+        working-directory: frontend
+
+  commit-lint:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      # The script needs only Python, so the project is not installed.
+      - run: >-
+          uv run --no-project --python 3.12
+          python scripts/verify/check_commit_message.py --commits "$BASE_SHA..$HEAD_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync
+      - run: make test
+      # make test has enforced the floor already, so the summary also appears below it.
+      - name: Write the coverage summary
+        if: ${{ !cancelled() }}
+        run: |
+          uv run coverage report --format=markdown --fail-under=0 > coverage-summary.md
+          cat coverage-summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-summary
+          path: coverage-summary.md
+          if-no-files-found: error
+
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync
+      # The parity test compares two users of the same feature code, so a wrong window in that code
+      # changes both sides equally. These tests compare it with fixed numbers.
+      - run: make verify-t08
+      # The example passwords protect nothing here: the services exist only during this job.
+      - run: cp .env.example .env
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Fills the builder's cache, so the Compose builds below find every layer.
+      - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          # The checked-out folder, which has .env; the default is a fresh clone without it.
+          source: .
+          files: docker-compose.yml
+          targets: mlflow,scorer
+          set: |
+            *.output=type=cacheonly
+            mlflow.cache-from=type=gha,scope=parity-mlflow
+            mlflow.cache-to=type=gha,scope=parity-mlflow,mode=max
+            scorer.cache-from=type=gha,scope=parity-scorer
+            scorer.cache-to=type=gha,scope=parity-scorer,mode=max
+      - run: make up
+      # The scorer does not start without a champion.
+      - run: make train-fixture
+      - run: make verify-compose
+      - name: Show the logs of the services
+        if: failure()
+        run: docker compose --profile scorer logs --tail=200
+
+  smoke-train:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync
+      # Ingestion reads CARD_ID_SALT; the fixture has made-up cards only.
+      - run: cp .env.example .env
+      - run: make train-smoke

@@ -13,10 +13,11 @@ KAGGLE := uv run kaggle
 
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
-	train train-smoke topics migrate scorer kind-up kind-down \
-	verify verify-stack verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
+	lint-workflows lint-dockerfiles scan-secrets audit-packages \
+	train train-smoke train-fixture topics migrate scorer kind-up kind-down \
+	verify verify-stack verify-compose verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
-	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19
+	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -41,6 +42,25 @@ lint-duplication: ## Fail above 1% copied code in src and frontend/src
 
 lint-hygiene: ## Check file names and locations against AGENTS.md
 	uv run python scripts/verify/check_repo_hygiene.py
+
+# The tools below come from .pre-commit-config.yaml, the only place that has their versions. The files
+# are named because --all-files leaves out files that Git does not track yet.
+lint-workflows: ## Check the GitHub Actions workflows with actionlint
+	uv run pre-commit run actionlint --files .github/workflows/*.yml
+
+lint-dockerfiles: ## Check every Dockerfile with hadolint (needs Docker)
+	uv run pre-commit run hadolint --hook-stage manual --files deploy/docker/*.Dockerfile
+
+scan-secrets: ## Search every commit for secrets with gitleaks
+	uv run pre-commit run gitleaks-history --hook-stage manual --all-files
+
+# Without a fixed release on 2026-12-24, and not reachable from this code (ADR-0038). Remove an entry
+# as soon as there is one.
+# CVE-2026-92786: LightGBM computes SHAP values for a manipulated model file.
+# CVE-2026-137940: Pillow, used by Matplotlib, divides the pixels of a manipulated image.
+IGNORED_VULNERABILITIES := CVE-2026-92786 CVE-2026-137940
+audit-packages: ## Search the installed Python packages for known vulnerabilities
+	uv run pip-audit --skip-editable $(addprefix --ignore-vuln ,$(IGNORED_VULNERABILITIES))
 
 test: ## Run the tests and enforce the coverage floor
 	uv run pytest -q --cov
@@ -100,7 +120,7 @@ features: ## Build the feature table for training (needs ingested data)
 	uv run python -m fraudstream.features.batch_feature_builder
 
 # MLflow prints an emoji with the run link, which fails on Windows when the output is redirected.
-train-baseline train train-smoke: export PYTHONUTF8 := 1
+train-baseline train train-smoke train-fixture: export PYTHONUTF8 := 1
 train-baseline: ## Train the baseline model and log it to MLflow (needs make up and ingested data)
 	uv run python -m fraudstream.training.train_baseline
 
@@ -108,14 +128,20 @@ train: ## Tune, train, register and gate a model (needs make up and ingested dat
 	uv run python -m fraudstream.pipelines.training_pipeline
 
 SMOKE_INPUT := data/processed/smoke/transactions.parquet
+OFFLINE :=
+train-smoke: OFFLINE := --offline
 train-smoke: ## Run the training pipeline on the test fixture with 3 trials, without services (needs .env)
+train-fixture: ## The same, but register the model in the MLflow server (needs make up)
+train-smoke train-fixture:
 	uv run python -m fraudstream.data.ingest --input tests/fixtures/sparkov_small.csv --output $(SMOKE_INPUT)
 	uv run python -m fraudstream.pipelines.training_pipeline --input $(SMOKE_INPUT) --profile fixture \
-		--trials 3 --offline
+		--trials 3 $(OFFLINE)
 
-verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 ## Run every check that needs no running services
+verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 ## Run every check that needs no running services
 
-verify-stack: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 ## Run every check that needs running services
+verify-stack: verify-compose verify-t19 ## Run every check that needs running services
+
+verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -199,3 +225,6 @@ verify-t18: ## Verify the metrics, scrape targets and dashboard (needs make up a
 verify-t19: kind-up ## Verify the Kubernetes deployment with a one-day replay as a Job (creates the cluster)
 	uv run pytest -q tests/unit/scripts/test_kind_up.py tests/unit/serving/api
 	uv run pytest -q -m e2e tests/e2e/test_kind_cluster.py
+
+verify-t20: lint-workflows ## Verify the GitHub Actions workflows and the check of pull request commits
+	uv run pytest -q tests/unit/scripts/verify/test_check_commit_message.py

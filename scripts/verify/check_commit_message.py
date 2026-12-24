@@ -1,11 +1,14 @@
-"""Commit-msg hook: reject messages that break docs/agent-rules/git.md.
+"""Reject commit messages that break docs/agent-rules/git.md: commit-msg hook and CI check.
 
 Usage: check_commit_message.py PATH_TO_MESSAGE_FILE
+       check_commit_message.py --commits BASE..HEAD
 
 Tone, imperative mood and body length in sentences need human judgement and are not checked.
 """
 
+import argparse
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -116,18 +119,52 @@ def find_problems(message: str) -> list[str]:
     return problems
 
 
-def main(arguments: list[str]) -> int:
-    """Run the hook.
+def read_commit_messages(commit_range: str) -> dict[str, str]:
+    """Read the messages of the commits in a range of the current repository.
 
     Args:
-        arguments: Command-line arguments: the path of the message file.
+        commit_range: Range in Git's notation, such as main..HEAD.
 
     Returns:
-        0 if the message is accepted, 1 if it is rejected.
+        Messages by abbreviated commit hash, newest first.
+
+    Raises:
+        subprocess.CalledProcessError: If Git does not know the range.
     """
-    problems = find_problems(Path(arguments[0]).read_text(encoding="utf-8"))
+    log = subprocess.run(  # noqa: S603 - one argument, which cannot be read as an option
+        ["git", "log", "-z", "--format=%h%n%B", "--end-of-options", commit_range],  # noqa: S607
+        stdout=subprocess.PIPE,
+        check=True,
+        encoding="utf-8",
+    ).stdout
+    entries = (entry.partition("\n") for entry in log.split("\0") if entry)
+    return {commit: message for commit, _, message in entries}
+
+
+def main(arguments: list[str]) -> int:
+    """Check one message file or the messages of a range of commits.
+
+    Args:
+        arguments: Command-line arguments: the path of the message file, or --commits and a range.
+
+    Returns:
+        0 if every message is accepted, 1 if one is rejected.
+    """
+    parser = argparse.ArgumentParser(description="Check commit messages")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("message_file", type=Path, nargs="?")
+    source.add_argument("--commits", metavar="BASE..HEAD", help="check these commits instead")
+    options = parser.parse_args(arguments)
+
+    if options.commits is None:
+        messages = {"commit message": options.message_file.read_text(encoding="utf-8")}
+    else:
+        messages = read_commit_messages(options.commits)
+    problems = [
+        f"{name}: {problem}" for name, text in messages.items() for problem in find_problems(text)
+    ]
     for problem in problems:
-        print(f"commit message: {problem}", file=sys.stderr)
+        print(problem, file=sys.stderr)
     return 1 if problems else 0
 
 

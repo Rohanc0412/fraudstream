@@ -153,6 +153,7 @@ each partition minus the offset that the group `fraudstream-scorer` has committe
 | Local services | `docker-compose.yml` | Built |
 | API | `src/fraudstream/serving/api/app.py` | Health check only |
 | Kubernetes manifests | `deploy/k8s/` | Built for kind |
+| CI and image builds | `.github/workflows/` | Built |
 | Event-time clock | `src/fraudstream/sim_clock.py` | Built |
 | Settings | `src/fraudstream/settings.py` | Built |
 | JSON logging | `src/fraudstream/logging_config.py` | Built |

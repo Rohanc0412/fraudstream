@@ -14,7 +14,7 @@ RUN useradd --uid 10001 --create-home mlflow \
     && install --directory --owner=mlflow --group=mlflow /mlartifacts
 COPY --from=build /opt/mlflow /opt/mlflow
 ENV PATH=/opt/mlflow/bin:$PATH
-USER mlflow
+USER 10001
 WORKDIR /home/mlflow
 EXPOSE 5000
 # MLFLOW_BACKEND_STORE_URI and the Postgres credentials are set where the container runs.

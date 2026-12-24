@@ -27,8 +27,10 @@ Run `make help` for the full list.
 | `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
 | `make train` | Tune, train, register and gate a model; `--trials` sets the number of trials |
 | `make train-smoke` | The same on the test fixture with 3 trials, logged to `mlruns/`, without services |
+| `make train-fixture` | The same as `make train-smoke`, but registered in the MLflow server |
 | `make down` | Stop the local services and keep their data |
 | `make verify-stack` | Run every check that needs running services |
+| `make verify-compose` | The same without Kubernetes, as the `parity` job in CI does |
 | `make verify-t17` | Compare the scorer's features with the batch builder's |
 | `make verify-t18` | Check the metrics, the Prometheus targets and the dashboard |
 | `make kind-up` | Create or update the local Kubernetes cluster and deploy everything to it |
@@ -40,6 +42,11 @@ Run `make help` for the full list.
 | `docker compose logs <service>` | Read the logs of one service |
 | `docker compose build mlflow` | Rebuild the MLflow image after `uv.lock` changes |
 | `docker compose --profile scorer down --volumes` | Stop the services and delete all their data |
+| `make lint-workflows` | Check the GitHub Actions workflows with actionlint |
+| `make lint-dockerfiles` | Check every Dockerfile with hadolint; needs Docker |
+| `make scan-secrets` | Search every commit for secrets with gitleaks |
+| `make audit-packages` | Search the Python packages for known vulnerabilities |
+| `make verify-t20` | Check the workflows and the commit message check |
 | `make docs-check` | Build the docs and check style and links |
 | `make docs-serve` | Preview the docs with live reload |
 
@@ -122,6 +129,26 @@ Never edit a file that has been applied, because it does not run again.
 Validation reports are in `logs/validation`, which Git ignores. Each is named after the latest event
 time in the failed table, such as `20190301T235959Z.csv`. Repeated failures add `-2`, `-3`, and so
 on. The name is `no-event-time.csv` if the table has no usable `ts`. Delete old reports by hand.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` checks every pull request and every push to main. Its steps are `make`
+targets, so run the target of a red step to repeat it. `build-and-push.yml` pushes the images on every
+push to main. [ADR-0038](decisions.md#adr-0038-ci-runs-the-makefile-targets-with-the-stack-from-docker-compose)
+lists the jobs and how to check them by hand.
+
+To check the messages of a branch before pushing, run
+`uv run python scripts/verify/check_commit_message.py --commits main..HEAD`.
+
+`make train-fixture` can make a model trained on made-up data the champion of the local MLflow server.
+Use it only where no real model is registered.
+
+To read a private image package, log in once in Git Bash:
+
+```bash
+gh auth refresh --scopes read:packages
+gh auth token | docker login ghcr.io --username <github user> --password-stdin
+```
 
 ## Environment variables
 
@@ -220,6 +247,9 @@ The services listen on 127.0.0.1 only.
 | Autoscaler shows `cpu: <unknown>` | No CPU usage has been measured yet | Wait a minute |
 | Pod in kind has `ErrImagePull` or `ImagePullBackOff` for `fraudstream-*` | Image not loaded | Run `make kind-up` |
 | New password in `.env` fails in kind | Postgres keeps the first one | `make kind-down`, `make kind-up` |
+| `make audit-packages` fails | A package has a new vulnerability | See below |
+| CI job `commit-lint` fails | A message breaks the Git rules | Reword the commit it names |
+| `docker manifest inspect` says `denied` or `unauthorized` | The package is private | Log in, see above |
 | Fixture test fails | The CSV and its generator differ | Regenerate the fixture |
 | Hygiene check: outside the layout | The file has no place in the AGENTS.md tree | Move it |
 
@@ -230,6 +260,10 @@ every service.
 `make topics` never changes a topic that exists. To give one the right number of partitions, run
 `docker compose exec redpanda rpk topic delete <topic>` and then `make topics`. This deletes its
 messages.
+
+If `make audit-packages` names a fixed version, run `uv lock --upgrade-package <package>`. If
+there is none and the code cannot reach the problem, add the ID to `IGNORED_VULNERABILITIES` in the
+`Makefile` and the reason to ADR-0038.
 
 Windows Smart App Control can block an unsigned file inside a Python package. On 2026-12-22 it
 blocked `_pairwise_fast` in scikit-learn 1.10.0, so the project pins 1.8.0. If you see the error, run
