@@ -1,0 +1,14 @@
+# The local kind cluster: the shared manifests with the images that scripts/kind_up.py loads.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+images:
+  - name: fraudstream-scorer
+    newTag: kind
+  - name: fraudstream-api
+    newTag: kind
+  - name: fraudstream-mlflow
+    newTag: kind

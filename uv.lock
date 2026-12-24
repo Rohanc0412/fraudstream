@@ -942,6 +942,10 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+api = [
+    { name = "fastapi" },
+    { name = "uvicorn" },
+]
 dev = [
     { name = "fakeredis" },
     { name = "kaggle" },
@@ -999,6 +1003,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+api = [
+    { name = "fastapi", specifier = ">=0.165.2" },
+    { name = "uvicorn", specifier = ">=0.58.0" },
+]
 dev = [
     { name = "fakeredis", specifier = ">=2.42.0" },
     { name = "kaggle", specifier = ">=2.2.6" },

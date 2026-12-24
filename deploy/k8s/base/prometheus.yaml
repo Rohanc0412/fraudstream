@@ -1,0 +1,69 @@
+# Scrapes the scorer pods and Redpanda. Its configuration is prometheus.yml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: fraudstream-prometheus
+spec:
+  selector:
+    app.kubernetes.io/name: prometheus
+  ports:
+    - name: http
+      port: 9090
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fraudstream-prometheus
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: { storage: 5Gi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fraudstream-prometheus
+spec:
+  replicas: 1
+  # Prometheus locks its data folder, so two pods cannot run at the same time.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: prometheus
+    spec:
+      securityContext:
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.17.0
+          ports:
+            - name: http
+              containerPort: 9090
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          startupProbe:
+            httpGet: { path: /-/ready, port: http }
+            periodSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /-/ready, port: http }
+          livenessProbe:
+            httpGet: { path: /-/healthy, port: http }
+            periodSeconds: 20
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus/prometheus.yml
+              subPath: prometheus.yml
+            - { name: data, mountPath: /prometheus }
+      volumes:
+        - name: config
+          configMap: { name: fraudstream-prometheus }
+        - name: data
+          persistentVolumeClaim: { claimName: fraudstream-prometheus }

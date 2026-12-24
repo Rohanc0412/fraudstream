@@ -20,7 +20,11 @@ from confluent_kafka import TopicPartition
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from fraudstream.clients.kafka import create_kafka_consumer, create_kafka_producer
+from fraudstream.clients.kafka import (
+    create_kafka_admin_client,
+    create_kafka_consumer,
+    create_kafka_producer,
+)
 from fraudstream.clients.mlflow import create_selected_store_client, select_experiment
 from fraudstream.clients.postgres import apply_migrations, create_postgres_connection
 from fraudstream.clients.redis import create_redis_client
@@ -30,7 +34,7 @@ from fraudstream.pipelines import training_pipeline
 from fraudstream.registry.model_aliases import ModelAliases
 from fraudstream.settings import Settings
 from fraudstream.streaming.scoring_consumer import GROUP_ID
-from fraudstream.streaming.topics import TOPICS, TRANSACTIONS, Topic, create_topics, run_rpk
+from fraudstream.streaming.topics import TOPICS, TRANSACTIONS, Topic, create_topics
 from fraudstream.streaming.transaction_replayer import build_events, publish_events
 from fraudstream.training.train_baseline import fit_model
 
@@ -64,6 +68,11 @@ def run_docker(*arguments: str, environment: dict[str, str] | None = None) -> st
         timeout=DOCKER_SECONDS,
         env=os.environ | (environment or {}),
     ).stdout.strip()
+
+
+def run_rpk(*arguments: str) -> str:
+    """Run rpk in the Redpanda container and return its output."""
+    return run_docker("compose", "exec", "-T", "redpanda", "rpk", *arguments)
 
 
 def wait_until(is_done: Callable[[], bool], what: str) -> None:
@@ -197,7 +206,7 @@ def start_scorer(
     prefix = f"test-{uuid4().hex}-"
     container = f"{prefix}scorer"
     topics = [topic._replace(name=prefix + topic.name) for topic in TOPICS]
-    create_topics(topics)
+    create_topics(create_kafka_admin_client(settings), topics)
     with create_postgres_connection(settings) as connection:
         apply_migrations(connection)
     dsn = make_conninfo(settings.postgres_dsn.get_secret_value(), host="postgres", port=5432)

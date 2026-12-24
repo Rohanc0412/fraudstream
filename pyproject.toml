@@ -55,6 +55,11 @@ mlflow-server = [
     "mlflow>=3.19.0",
     "psycopg[binary]>=3.3.10",
 ]
+# Installed in the API image. Versions are locked together with the project's.
+api = [
+    "fastapi>=0.165.2",
+    "uvicorn>=0.58.0",
+]
 # Installed in the scorer image: what the scoring consumer imports, without the training and
 # pipeline packages. Versions are locked together with the project's.
 scorer = [
@@ -100,12 +105,13 @@ plugins = ["pydantic.mypy"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-# Integration tests need `make up`; run them with -m integration, which replaces this filter.
+# Integration tests need `make up` and e2e tests a whole deployment; run them with -m integration
+# or -m e2e, which replaces this filter.
 addopts = [
     "--import-mode=importlib",
     "--strict-markers",
     "--strict-config",
-    "-m=not integration",
+    "-m=not integration and not e2e",
 ]
 markers = [
     "unit: no network or Docker",

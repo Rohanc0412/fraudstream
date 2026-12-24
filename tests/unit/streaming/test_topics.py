@@ -1,16 +1,17 @@
 """Tests for the topic definitions and their creation."""
 
-import json
 import re
+from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
+from confluent_kafka import KafkaError, KafkaException
+from confluent_kafka.admin import NewTopic
 
 import fraudstream
 from fraudstream.exceptions import ConfigurationError
-from fraudstream.streaming.topics import TOPICS, TRANSACTIONS, Topic, check_topic, create_topics
+from fraudstream.streaming.topics import TOPICS, TRANSACTIONS, check_topic, create_topics
 
 pytestmark = pytest.mark.unit
 
@@ -20,11 +21,42 @@ QUOTED_TOPIC_NAME = re.compile(
 )
 
 
-def list_as_rpk(topics: list[Topic]) -> str:
-    """Imitate the output of rpk topic list."""
-    return json.dumps(
-        [{"name": name, "partitions": partitions, "replicas": 1} for name, partitions in topics]
-    )
+class FakeAdmin:
+    """Broker that keeps only the partition count of each topic."""
+
+    def __init__(self, partitions: dict[str, int], error_code: int | None = None) -> None:
+        """Start with some topics; error_code makes every creation fail."""
+        self.partitions = partitions
+        self._error_code = error_code
+
+    def create_topics(
+        self,
+        new_topics: list[NewTopic],
+        request_timeout: float,  # noqa: ARG002 - part of the real signature
+    ) -> dict[str, "Future[None]"]:
+        """Create topics as AdminClient does, with one future for each."""
+        return {topic.topic: self._create(topic) for topic in new_topics}
+
+    def list_topics(self, timeout: float) -> SimpleNamespace:  # noqa: ARG002
+        """Describe the topics as AdminClient does."""
+        return SimpleNamespace(
+            topics={
+                name: SimpleNamespace(partitions=dict.fromkeys(range(count)))
+                for name, count in self.partitions.items()
+            }
+        )
+
+    def _create(self, topic: NewTopic) -> "Future[None]":
+        future: Future[None] = Future()
+        code = self._error_code
+        if code is None and topic.topic in self.partitions:
+            code = KafkaError.TOPIC_ALREADY_EXISTS
+        if code is None:
+            self.partitions[topic.topic] = topic.num_partitions
+            future.set_result(None)
+        else:
+            future.set_exception(KafkaException(KafkaError(code)))
+        return future
 
 
 def test_topics_have_the_agreed_partitions() -> None:
@@ -42,27 +74,34 @@ def test_topic_names_outside_topics_module_are_absent() -> None:
     assert offenders == []
 
 
-def test_create_topics_creates_each_topic_only_if_missing() -> None:
-    with patch(
-        "fraudstream.streaming.topics.run_rpk", return_value=list_as_rpk(list(TOPICS))
-    ) as run_rpk:
-        create_topics()
+def test_create_topics_missing_topics_are_created_with_their_partitions() -> None:
+    admin = FakeAdmin({})
 
-    created = [call.args for call in run_rpk.call_args_list if call.args[1] == "create"]
-    assert created == [
-        ("topic", "create", topic.name, "--partitions", str(topic.partitions), "--if-not-exists")
-        for topic in TOPICS
-    ]
+    create_topics(admin)
+
+    assert admin.partitions == dict(TOPICS)
+
+
+def test_create_topics_existing_topics_are_accepted() -> None:
+    admin = FakeAdmin(dict(TOPICS))
+
+    create_topics(admin)
+
+    assert admin.partitions == dict(TOPICS)
 
 
 def test_create_topics_existing_topic_with_other_partitions_raises() -> None:
-    listing = list_as_rpk([Topic("transactions", 1)])
+    admin = FakeAdmin({"transactions": 1})
 
-    with (
-        patch("fraudstream.streaming.topics.run_rpk", return_value=listing),
-        pytest.raises(ConfigurationError, match="transactions has 1 partitions instead of 6"),
-    ):
-        create_topics([Topic("transactions", 6)])
+    with pytest.raises(ConfigurationError, match="transactions has 1 partitions instead of 6"):
+        create_topics(admin, [TRANSACTIONS])
+
+
+def test_create_topics_rejected_topic_raises() -> None:
+    admin = FakeAdmin({}, error_code=KafkaError.TOPIC_AUTHORIZATION_FAILED)
+
+    with pytest.raises(KafkaException):
+        create_topics(admin, [TRANSACTIONS])
 
 
 @pytest.mark.parametrize("partition_count", [None, 1])

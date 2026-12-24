@@ -1,0 +1,38 @@
+# Replays one day of the test fixture. The test creates the ConfigMap with the transactions first.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fraudstream-fixture-replay
+  labels:
+    fraudstream/step: fixture-replay
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fixture-replay
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: replayer
+          image: fraudstream-scorer
+          command: [python, -m, fraudstream.streaming.transaction_replayer]
+          args:
+            - --input=/fixture/transactions.parquet
+            - --profile=fixture
+            - --start=2019-02-20
+            - --end=2019-02-21
+          envFrom:
+            - configMapRef: { name: fraudstream-settings }
+            - secretRef: { name: fraudstream-postgres }
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          volumeMounts:
+            - { name: fixture, mountPath: /fixture }
+      volumes:
+        - name: fixture
+          configMap: { name: fraudstream-fixture-replay }

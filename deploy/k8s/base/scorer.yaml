@@ -1,0 +1,88 @@
+# Scoring consumer. All pods share one consumer group, so Kafka gives each card's partition to
+# exactly one of them.
+apiVersion: v1
+kind: Service
+metadata:
+  name: fraudstream-scorer
+  labels:
+    fraudstream/step: application
+spec:
+  # Prometheus needs the address of every pod, not one address for all.
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: scorer
+  ports:
+    - name: metrics
+      port: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fraudstream-scorer
+  labels:
+    fraudstream/step: application
+spec:
+  # No replicas here: the HorizontalPodAutoscaler sets them, and each apply would reset its choice.
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: scorer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: scorer
+    spec:
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: scorer
+          image: fraudstream-scorer
+          envFrom:
+            - configMapRef: { name: fraudstream-settings }
+            - secretRef: { name: fraudstream-postgres }
+          ports:
+            - name: metrics
+              containerPort: 8000
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          # It serves metrics once the models are loaded.
+          startupProbe:
+            httpGet: { path: /metrics, port: metrics }
+            periodSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /metrics, port: metrics }
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /metrics, port: metrics }
+            periodSeconds: 20
+            timeoutSeconds: 10
+          volumeMounts:
+            # MLflow downloads the models to this folder.
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fraudstream-scorer
+  labels:
+    fraudstream/step: application
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fraudstream-scorer
+  minReplicas: 1
+  # The topic transactions has 6 partitions, so a seventh pod would get none.
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

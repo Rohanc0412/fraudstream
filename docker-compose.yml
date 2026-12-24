@@ -160,6 +160,7 @@ services:
   grafana:
     image: grafana/grafana:13.4.0
     environment:
+      PROMETHEUS_URL: http://prometheus:9090
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?copy .env.example to .env and set it}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?copy .env.example to .env and set it}
     depends_on:

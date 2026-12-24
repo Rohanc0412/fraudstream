@@ -22,18 +22,14 @@ from fraudstream.registry.model_aliases import CHALLENGER, ModelAliases
 from fraudstream.serving.model_router import CANARY_PCT_KEY, SHADOW_KEY, route
 from fraudstream.settings import Settings
 from fraudstream.streaming import transaction_replayer
-from fraudstream.streaming.topics import (
-    DECISIONS,
-    TRANSACTIONS,
-    TRANSACTIONS_DLQ,
-    run_rpk,
-)
+from fraudstream.streaming.topics import DECISIONS, TRANSACTIONS, TRANSACTIONS_DLQ
 from fraudstream.streaming.transaction_replayer import build_events
 from tests.fixtures.isolated_scorer import (
     KAFKA_SECONDS,
     REDIS_TEST_DATABASE,
     Scorer,
     run_docker,
+    run_rpk,
     send,
     wait_until,
 )
