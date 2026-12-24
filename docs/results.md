@@ -357,3 +357,33 @@ features and scores were computed again, with one week of card history. `drift_s
 to 0.60 and `score_psi` from 0.005 to 1.59.
 
 Comparing one window takes about 1 s. The reference adds 2.7 MB to each model version.
+
+## Live performance
+
+Measured on 2026-12-24 on the same machine: the stored decisions of model version 1 for the `replay`
+split, joined to their chargebacks at the end of a simulated day. Each row covers the labels released
+in the 30 days before.
+
+| End of day | Labels released so far | Fraud in window | `live_pr_auc` | `capture_rate` | `fraud_dollars_caught` |
+| --- | --- | --- | --- | --- | --- |
+| 30 (2020-07-31) | 1 | 0 | Unknown | Unknown | 0 |
+| 60 (2020-08-30) | 83,557 | 309 | 0.945 | 0.948 | 149,315 |
+| 90 (2020-09-29) | 167,198 | 417 | 0.974 | 0.969 | 206,349 |
+| 120 (2020-10-29) | 239,601 | 334 | 0.974 | 0.976 | 196,516 |
+| 150 (2020-11-28) | 308,092 | 382 | 0.977 | 0.976 | 197,831 |
+| 180 (2020-12-28) | 375,111 | 304 | 0.969 | 0.970 | 155,340 |
+
+The first full window is the lowest, because its cards started without a history. Every released
+label had a decision.
+
+The length of the window is a trade-off. The ranges leave out the days on which the 30-day window was
+not full yet (14 days for the two shorter windows, which were measured every third day):
+
+| Window | Fraud in it | `live_pr_auc` | `capture_rate` |
+| --- | --- | --- | --- |
+| 7 days | 48 to 148 | 0.914 to 0.993 | 0.894 to 1.000 |
+| 14 days | 111 to 241 | 0.943 to 0.992 | 0.938 to 1.000 |
+| 30 days (used) | 252 to 429 | 0.945 to 0.982 | 0.948 to 0.986 |
+
+Reading and measuring one 30-day window of up to 84,000 labels takes at most 0.42 s, with three
+running at once.

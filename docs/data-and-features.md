@@ -94,6 +94,8 @@ part of the day in UTC: `00-06`, `06-12`, `12-18` and `18-24`, each without its 
 In production, a label arrives as a chargeback long after its transaction. The replayer imitates this.
 It leaves `is_fraud` out of the stream and writes it to the Postgres table `labels`, where
 `available_at` is `ts` plus 30 days of event time (`labels.delay_days` in `config/monitoring.yaml`).
+The label pipeline uses only labels that have become available. A label also has a source:
+`chargeback`, or `analyst` for a verdict from a manual review. The live metrics use chargebacks only.
 The columns are listed in [Architecture](architecture.md#labels-table).
 
 ## Features

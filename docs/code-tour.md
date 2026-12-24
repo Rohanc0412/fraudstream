@@ -86,9 +86,14 @@ Purpose: map each concept to the file and function that implements it.
 | Drift scores | `monitoring/drift_detector.py` | `detect_drift` | Evidently's `DataDriftPreset` with fixed methods |
 | Drift of the fraud scores | `monitoring/drift_detector.py` | `compute_score_psi` | Evidently's PSI on log-odds |
 | Drift reference | `pipelines/training_pipeline.py` | `save_drift_reference` | Training sample and holdout scores, saved with each version |
-| Drift windows in event time | `pipelines/drift_pipeline.py` | `DriftSchedule.run_due` | One run per 7 days of `SimClock` |
-| Following the scorer's event time | `pipelines/drift_pipeline.py` | `follow_decisions` | Advances the clock to the latest decision |
+| Runs in event time | `pipelines/event_time_schedule.py` | `EventTimeSchedule.run_due` | One run per 7 days (drift) or 1 day (labels) of `SimClock` |
+| Following the scorer's event time | `pipelines/event_time_schedule.py` | `follow_decisions` | Advances the clock to the latest decision |
 | Drift gauges | `monitoring/metrics.py` | `export_drift` | Own registry, so the scorer does not show them |
+| Label release | `monitoring/label_join.py` | `count_released_labels` | `available_at` is at or before the event time |
+| Labels joined to decisions | `monitoring/label_join.py` | `join_released_labels` | SQL `LEFT JOIN`, chargebacks only |
+| Live metrics | `monitoring/label_join.py` | `compute_live_performance` | PR-AUC, capture rate and dollars caught |
+| Live gauges | `monitoring/metrics.py` | `export_live_performance` | Own registry, on port 8004 |
+| Label delay on real Postgres | `tests/integration/test_label_pipeline.py` | `test_labels_are_released_*` | Compares every simulated day with the fixture |
 | Evidently smoke test | `tests/unit/monitoring/test_init.py` | `test_data_drift_preset_*` | Drift report on the fixture |
 | Dataset download | `Makefile` | `data` | Kaggle CLI; folder renamed when complete |
 | Test data | `tests/fixtures/generate_sparkov_fixture.py` | `write_fixture` | Seeded, same bytes |

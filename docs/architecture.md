@@ -8,12 +8,13 @@ This is the target design. Ingestion, table validation, the time split, baseline
 services, client factories, settings, logging and the event-time clock exist today. The features
 from card history and the stores for card state exist too. The batch feature builder uses them to
 write the feature table. The transaction replayer sends the `replay` split to Kafka and stores its
-labels in Postgres; nothing reads the labels yet. The scoring consumer reads the transactions and
+labels in Postgres. The scoring consumer reads the transactions and
 writes a decision for each. In shadow mode it also stores what the challenger would have decided.
 The API scores single transactions in the same way, but stores nothing. The training pipeline reads
 the feature table, registers a model version and makes it the champion if it passes the promotion
 gate. The drift pipeline compares each week of decisions with the champion's training data and shows
-the result to Prometheus; it does not start a training yet. Baseline training logs a run to MLflow
+the result to Prometheus; it does not start a training yet. The label pipeline measures the decisions
+every simulated day with the labels that have arrived by then. Baseline training logs a run to MLflow
 for comparison and registers nothing.
 
 ```mermaid
@@ -35,6 +36,7 @@ flowchart LR
     scorer -->|invalid messages| dlq[transactions.dlq]
     postgres -->|decisions of a week| drift[Drift pipeline]
     registry -->|reference of the champion| drift
+    postgres -->|decisions, released labels| labels[Label pipeline]
     drift -->|retrain| training[Training pipeline]
     training -->|promotion gate| registry
 ```
@@ -132,6 +134,32 @@ is not compared. The settings are under `drift` in `config/monitoring.yaml`, and
 The reference is in the MLflow run of each version, in the folder `drift_reference`:
 `features.parquet` and `holdout_scores.parquet`.
 
+## Label pipeline
+
+`make labels` runs next to the scorer and follows its event time in the same way as the drift
+pipeline. It runs one Prefect flow for each simulated day that has passed. After a restart, it
+continues with the latest one.
+
+```mermaid
+flowchart LR
+    clock[clock passes the end of a day] --> release_labels --> join_decisions --> measure --> export[set gauges]
+```
+
+A label is released once the event time has reached its `available_at`, 30 days after the
+transaction. The metrics cover the labels released in the last 30 days, so on day 90 they describe
+the transactions of days 30 to 60. Only labels with the source `chargeback` count.
+
+| Metric | Computed from |
+| --- | --- |
+| `live_pr_auc` | Scores of the transactions that have a decision |
+| `capture_rate` | Fraud with the decision `review` or `decline`, divided by all fraud |
+| `fraud_dollars_caught` | Sum of `amt` of the fraud with the decision `review` or `decline` |
+
+Fraud without a decision counts as missed. The number of labels without a decision is in the log
+entry `measured live performance`. The settings are under `live_performance` in
+`config/monitoring.yaml`, and the reasons in
+[ADR-0044](decisions.md#adr-0044-live-metrics-from-chargebacks-released-in-the-last-30-days).
+
 ## Scoring over HTTP
 
 `POST /score` and the scoring consumer both call `score_transaction` in
@@ -141,8 +169,9 @@ states. The request format is on the [API](api.md#scoring-endpoints) page.
 
 ## Metrics
 
-Prometheus scrapes Redpanda, the drift pipeline and every scorer container, found by DNS, every
-15 s. Every metric of the scorer and the drift pipeline is defined in `src/fraudstream/monitoring/metrics.py`.
+Prometheus scrapes Redpanda, the drift and label pipelines and every scorer container, found by DNS,
+every 15 s. Every metric of the scorer and the pipelines is defined in
+`src/fraudstream/monitoring/metrics.py`.
 
 | Metric | Type | Meaning |
 | --- | --- | --- |
@@ -163,6 +192,17 @@ The drift pipeline serves its own metrics on port 8003. They keep the values of 
 
 Until a window has been compared, `drift_share` and `score_psi` are NaN and `feature_drift` is
 missing. `score_psi` is also NaN if the champion made too few decisions in the window.
+
+The label pipeline serves the values of the latest simulated day on port 8004:
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `live_pr_auc` | Gauge | PR-AUC of the live scores; NaN without both fraud and legitimate transactions |
+| `capture_rate` | Gauge | Share of the fraud that was reviewed or declined, from 0 to 1; NaN without fraud |
+| `fraud_dollars_caught` | Gauge | Amount of the fraud that was reviewed or declined |
+| `labels_released` | Gauge | Chargebacks released since the first transaction |
+
+All four are NaN until the first simulated day has passed.
 
 The kinds of error are `shadow_scoring` (the challenger failed in shadow mode), `challenger_load` (it
 could not be loaded) and `model_refresh` (the aliases or the champion could not be read). Any other
@@ -195,9 +235,12 @@ each partition minus the offset that the group `fraudstream-scorer` has committe
 | Transaction replayer | `src/fraudstream/streaming/transaction_replayer.py` | Built |
 | Scoring consumer | `src/fraudstream/streaming/scoring_consumer.py` | Built |
 | Model routing | `src/fraudstream/serving/model_router.py` | Built; no stage writes the rollout keys yet |
-| Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer and the drift pipeline |
+| Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer, the drift pipeline and the label pipeline |
 | Drift detection | `src/fraudstream/monitoring/drift_detector.py` | Built |
 | Drift pipeline | `src/fraudstream/pipelines/drift_pipeline.py` | Built; runs on the host, does not start a training yet |
+| Label join | `src/fraudstream/monitoring/label_join.py` | Built |
+| Label pipeline | `src/fraudstream/pipelines/label_pipeline.py` | Built; runs on the host |
+| Event-time schedule | `src/fraudstream/pipelines/event_time_schedule.py` | Built; starts the runs of both pipelines |
 | Dashboard | `observability/grafana/dashboards/scoring.json` | Built |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
@@ -227,7 +270,7 @@ only.
 | Prefect | Pipeline scheduling and run history | `prefect:4200` | `prefect-data` |
 | Scorer | Scoring consumer, metrics on port 8000 | `scorer:8000` | None |
 | API | `POST /score` | `api:8000` | None |
-| Prometheus | Scrapes itself, Redpanda, the scorer and, on the host, the drift pipeline | `prometheus:9090` | `prometheus-data` |
+| Prometheus | Scrapes itself, Redpanda, the scorer and, on the host, the drift and label pipelines | `prometheus:9090` | `prometheus-data` |
 | Grafana | Dashboards from Git, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
 
 ## Kubernetes
@@ -272,7 +315,7 @@ the consumer group `fraudstream-scorer`, so each partition, and with it each car
 | `transactions` | Kafka topic, 6 partitions | Replayed card transactions, keyed by `card_id` |
 | `decisions` | Kafka topic, 6 partitions | One message per decision, keyed by `card_id`; repeated after some crashes |
 | `transactions.dlq` | Kafka topic, 1 partition | Messages that fail validation |
-| `labels` | Postgres table | Fraud label of each replayed transaction |
+| `labels` | Postgres table | Fraud labels of the replayed transactions, at most one per source |
 | `decisions` | Postgres table, indexed by `ts` | One decision per transaction |
 | `shadow_scores` | Postgres table | What the challenger would have decided, one row per transaction in shadow mode |
 | `schema_migrations` | Postgres table | Names of the migrations that have run |
@@ -320,13 +363,15 @@ Nothing acts on these rows. Join them with `decisions` on `trans_num` to compare
 
 ## Labels table
 
+The primary key is `trans_num` with `source`.
+
 | Column | Meaning |
 | --- | --- |
-| `trans_num` | Primary key |
+| `trans_num` | ID of the transaction |
 | `is_fraud` | True for fraud |
 | `ts` | Event time of the transaction |
 | `available_at` | `ts` plus `labels.delay_days` from `config/monitoring.yaml` |
-| `source` | `chargeback` |
+| `source` | `chargeback` or `analyst`; nothing writes `analyst` labels yet |
 
 The replayer writes the labels before it sends the transactions. A reader must therefore compare
 `available_at` with the event-time clock and skip labels that are not available yet.
