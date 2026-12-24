@@ -97,7 +97,9 @@ Purpose: map each concept to the file and function that implements it.
 | API application | `serving/api/app.py` | `create_app` | FastAPI; health check only |
 | MLflow server image | `deploy/docker/mlflow.Dockerfile` | `build` stage | Installs from `uv.lock` |
 | Stack health check | `scripts/verify/stack_health.py` | `main` | Probes every service in parallel |
-| Commit message rules | `scripts/verify/check_commit_message.py` | `find_problems` | Commit-msg hook |
+| Commit message rules | `scripts/verify/check_commit_message.py` | `find_problems` | Commit-msg hook and CI |
+| CI checks | `.github/workflows/ci.yml` | `jobs` | Runs the same `make` targets as a developer |
+| Images for two architectures | `.github/workflows/build-and-push.yml` | `image` job | Buildx with QEMU, tagged by commit |
 | Repository layout rules | `scripts/verify/check_repo_hygiene.py` | `find_problems` | Path patterns |
 | Secret scan check | `scripts/verify/check_secret_scan.py` | `main` | Fake key in a temporary repo |
 

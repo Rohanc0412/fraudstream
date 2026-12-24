@@ -1,10 +1,12 @@
-"""Tests for the commit-msg hook."""
+"""Tests for the check of commit messages."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from scripts.verify.check_commit_message import find_problems, main
+from scripts.verify import check_commit_message
+from scripts.verify.check_commit_message import find_problems, main, read_commit_messages
 
 GOOD_MESSAGE = """\
 fix(features): exclude current txn from 1h window
@@ -70,3 +72,48 @@ def test_main_message_file_returns_exit_code(
     message_file.write_text(message, encoding="utf-8")
 
     assert main([str(message_file)]) == expected_exit_code
+
+
+@pytest.mark.unit
+def test_main_commit_range_names_only_rejected_commits(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    messages = {"abc1234": GOOD_MESSAGE, "def5678": "add scorer\n"}
+    monkeypatch.setattr(check_commit_message, "read_commit_messages", {"main..HEAD": messages}.get)
+
+    exit_code = main(["--commits", "main..HEAD"])
+
+    report = capsys.readouterr().err
+    assert exit_code == 1
+    assert "def5678: subject must look like" in report
+    assert "abc1234" not in report
+
+
+@pytest.mark.unit
+def test_main_commit_range_with_valid_messages_returns_0(monkeypatch: pytest.MonkeyPatch) -> None:
+    messages = {"abc1234": GOOD_MESSAGE}
+    monkeypatch.setattr(check_commit_message, "read_commit_messages", {"main..HEAD": messages}.get)
+
+    assert main(["--commits", "main..HEAD"]) == 0
+
+
+@pytest.mark.unit
+def test_read_commit_messages_returns_full_message_by_hash() -> None:
+    # This repository's own history; CI may have only its latest commit.
+    commit, message = subprocess.run(
+        ["git", "log", "-1", "--format=%h%n%B"],  # noqa: S607
+        capture_output=True,
+        check=True,
+        encoding="utf-8",
+    ).stdout.split("\n", maxsplit=1)
+
+    messages = read_commit_messages("HEAD")
+
+    assert next(iter(messages)) == commit
+    assert messages[commit].strip() == message.strip()
+
+
+@pytest.mark.unit
+def test_read_commit_messages_unknown_range_raises() -> None:
+    with pytest.raises(subprocess.CalledProcessError):
+        read_commit_messages("no-such-branch..HEAD")

@@ -1078,3 +1078,113 @@ The Secrets are built from `.env` and sent to kubectl on standard input. The API
 - The databases, Redpanda and Redis run as single pods. Losing the cluster loses the data.
 - `base/prometheus.yml` repeats the scrape jobs of the Compose file with other addresses.
 - `make kind-up` restarts the pods that use images of this repository, because the tag never changes.
+
+## ADR-0038: CI runs the Makefile targets, with the stack from Docker Compose
+
+### Context
+
+Every pull request needs the checks that a developer runs locally. The parity test starts the scorer
+with `docker compose run`, calls rpk with `docker compose exec` and loads models from MLflow.
+
+### Decision
+
+`ci.yml` has six jobs, and almost every step is a `make` target.
+
+| Job | Runs |
+| --- | --- |
+| `lint` | `make lint`, `make lint-dockerfiles` (hadolint), `make lint-workflows` (actionlint) |
+| `security` | `make scan-secrets`, `make audit-packages`, and `npm audit` once `frontend/` exists |
+| `commit-lint` | `check_commit_message.py --commits`, the rules of the commit-msg hook, on pull requests |
+| `test` | `make test` with the 80% floor; the coverage summary is on the run's page and an artifact |
+| `parity` | `make verify-t08`, then `make up`, `make train-fixture` and `make verify-compose` |
+| `smoke-train` | `make train-smoke` |
+
+`make verify-compose` is `make verify-stack` without the Kubernetes check. The champion that it needs
+comes from the test fixture.
+
+The parity test compares two users of one `WINDOWS` dictionary, so a wrong value there changes both
+sides equally (ADR-0034). The job therefore starts with `make verify-t08`, which compares the features
+with fixed numbers.
+
+actionlint, hadolint and gitleaks have their versions in `.pre-commit-config.yaml` only. Actions are
+pinned to the commit of a release, because a tag can be moved to other code.
+
+`make audit-packages` ignores two vulnerabilities by name. Neither had a fixed release on 2026-12-24:
+
+- CVE-2026-92786 (LightGBM, high): a manipulated model file can write outside its memory while SHAP
+  values are computed. The code computes none, and loads only models from its own registry.
+- CVE-2026-137940 (Pillow, medium): a manipulated image can crash a division of its pixels. Pillow is
+  installed for Matplotlib, which MLflow needs, and the project opens no images.
+
+### Alternatives considered
+
+- GitHub's `services:` for Redis, Redpanda and Postgres: starts them without a step of ours, but
+  repeats their images and settings from `docker-compose.yml`, and the tests need Compose anyway.
+- The kind check in CI: covers the manifests too, but takes more time and memory. `make verify-t19`
+  stays local.
+- `pip-audit` as a warning only: never blocks a merge, but a new vulnerability would go unnoticed.
+
+### Consequences
+
+- A red job can be repeated locally with the target it names.
+- A vulnerability published tomorrow turns the `security` job red without any change to the code.
+- The two exceptions must be removed by hand when a fix is released. Reason codes based on SHAP values
+  would make the first one matter: check it again before they are added.
+- The `parity` job runs the stack tests one after another, so it is the slowest job.
+
+### Verify remotely
+
+Three checks need GitHub and are done by hand.
+
+1. Open a pull request. All six jobs must be green.
+2. On a branch, change `"1h": SECONDS_PER_HOUR` to `"1h": 1800` in
+   `src/fraudstream/features/feature_engineering.py` and open a pull request. The `parity` job must
+   fail at `make verify-t08`; `test` fails too. To see the parity test itself fail, undo that and add
+   these lines to `src/fraudstream/streaming/scoring_consumer.py`, below the imports. They change the
+   scorer only, so `make verify-t17` lists the mismatches, unless an earlier check stops the job:
+
+   ```python
+   from fraudstream.features import feature_engineering
+
+   feature_engineering.WINDOWS["1h"] = 1800
+   ```
+
+   Close the pull request without merging.
+3. After a merge to main, wait for `Build and push images`, then run in Git Bash:
+
+   ```bash
+   git fetch origin
+   docker manifest inspect "ghcr.io/rohanc0412/fraudstream-scorer:$(git rev-parse origin/main)"
+   ```
+
+   The list must have `amd64` and `arm64`. Entries with the architecture `unknown` are build records
+   (provenance), not images. Repeat it for `fraudstream-api` and `fraudstream-mlflow`. A new
+   package is private at first: make it public in its settings on GitHub, or log in as the
+   [runbook](runbook.md#continuous-integration) describes.
+
+## ADR-0039: Images for two architectures, named by commit
+
+### Context
+
+The images must run on amd64 and on arm64 machines, and a deployment must say exactly which code it
+runs.
+
+### Decision
+
+On each push to main, `build-and-push.yml` builds `scorer`, `api` and `mlflow` with Buildx for
+`linux/amd64` and `linux/arm64`. It pushes them to `ghcr.io/<owner>/fraudstream-<name>` with the full
+commit SHA as the only tag. The arm64 build runs in the QEMU emulator. The login is the job's own
+`GITHUB_TOKEN`, and only this workflow may write packages.
+
+### Alternatives considered
+
+- Native arm64 runners: faster than emulation, but each image needs two build jobs and one that joins
+  them. The Dockerfiles compile nothing, so emulation costs little.
+- An extra tag `latest`: shorter to type, but it changes its meaning with each merge.
+
+### Consequences
+
+- The workflow does not wait for `ci.yml`, so an image of a commit with a red check can exist.
+- A new Python package without an arm64 wheel would be compiled in the emulator, which is slow.
+- Layers are cached per image in the GitHub Actions cache, which GitHub limits to 10 GB per repository
+  by default.
