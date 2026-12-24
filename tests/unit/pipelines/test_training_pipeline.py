@@ -1,7 +1,6 @@
 """Tests for the training pipeline, on the fixture with offline MLflow and Prefect stores."""
 
 import json
-from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 from unittest.mock import Mock
@@ -13,11 +12,12 @@ import pytest
 from mlflow import MlflowClient
 from mlflow.entities import Run
 from mlflow.entities.model_registry import ModelVersion
-from prefect.testing.utilities import prefect_test_harness
 
 from fraudstream.data.time_split import split_by_time
 from fraudstream.exceptions import DataValidationError
 from fraudstream.features import batch_feature_builder
+from fraudstream.features.feature_engineering import FEATURE_NAMES
+from fraudstream.monitoring.drift_detector import read_reference
 from fraudstream.pipelines import training_pipeline as pipeline
 from fraudstream.registry.model_aliases import CHALLENGER, CHAMPION, ModelAliases
 from fraudstream.registry.model_loader import score
@@ -42,13 +42,6 @@ class PipelineRuns(NamedTuple):
     parents: list[Run]
     table_builds: int
     splits: dict[str, pd.DataFrame]
-
-
-@pytest.fixture(scope="module")
-def prefect_server() -> Iterator[None]:
-    """A Prefect server with a temporary database, so runs stay out of the developer's own."""
-    with prefect_test_harness():
-        yield
 
 
 @pytest.fixture(scope="module")
@@ -155,6 +148,23 @@ def test_main_offline_version_has_slices_artifact(runs: PipelineRuns, tmp_path: 
     assert str(report["overall"]["pr_auc"]) == version.tags["pr_auc"]
     assert report["by_category"]
     assert report["by_hour_bucket"]
+
+
+@pytest.mark.unit
+def test_main_offline_version_has_drift_reference(runs: PipelineRuns, tmp_path: Path) -> None:
+    version, splits = runs.versions[0], runs.splits
+
+    path = MlflowClient().download_artifacts(version.run_id, "drift_reference", str(tmp_path))
+
+    reference = read_reference(Path(path))
+    names = list(FEATURE_NAMES)
+    # The fixture's train split is small enough to be kept whole, in another order.
+    pd.testing.assert_frame_equal(
+        reference.features.sort_values(names, ignore_index=True),
+        splits["train"][names].sort_values(names, ignore_index=True),
+    )
+    expected_scores = score_with_registered_model(version, splits["holdout"])
+    np.testing.assert_allclose(reference.holdout_scores, expected_scores)
 
 
 @pytest.mark.unit

@@ -83,6 +83,12 @@ Purpose: map each concept to the file and function that implements it.
 | Threshold choice | `training/thresholds.py` | `choose_thresholds` | Lowest cost from 0.01 to 0.99 |
 | False decline rate | `training/thresholds.py` | `false_decline_rate` | Share of legitimate rows declined |
 | Offline MLflow store | `clients/mlflow.py` | `select_offline_experiment` | SQLite file, no server |
+| Drift scores | `monitoring/drift_detector.py` | `detect_drift` | Evidently's `DataDriftPreset` with fixed methods |
+| Drift of the fraud scores | `monitoring/drift_detector.py` | `compute_score_psi` | Evidently's PSI on log-odds |
+| Drift reference | `pipelines/training_pipeline.py` | `save_drift_reference` | Training sample and holdout scores, saved with each version |
+| Drift windows in event time | `pipelines/drift_pipeline.py` | `DriftSchedule.run_due` | One run per 7 days of `SimClock` |
+| Following the scorer's event time | `pipelines/drift_pipeline.py` | `follow_decisions` | Advances the clock to the latest decision |
+| Drift gauges | `monitoring/metrics.py` | `export_drift` | Own registry, so the scorer does not show them |
 | Evidently smoke test | `tests/unit/monitoring/test_init.py` | `test_data_drift_preset_*` | Drift report on the fixture |
 | Dataset download | `Makefile` | `data` | Kaggle CLI; folder renamed when complete |
 | Test data | `tests/fixtures/generate_sparkov_fixture.py` | `write_fixture` | Seeded, same bytes |

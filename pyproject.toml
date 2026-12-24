@@ -7,7 +7,8 @@ authors = [{ name = "Rohan Chandrashekar" }]
 requires-python = "==3.12.*"
 dependencies = [
     "confluent-kafka>=2.16.2",
-    "evidently>=0.7.23",
+    # Pinned: this version was tested with the pandas version below (ADR-0021).
+    "evidently==0.7.23",
     "fastapi>=0.165.2",
     "lightgbm>=4.7.0",
     "mlflow>=3.19.0",

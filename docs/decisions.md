@@ -505,6 +505,7 @@ failed.
 - Fixes in pandas 3.1 do not arrive until an Evidently release supports it and someone changes the
   pin.
 - An upgrade that breaks the pair again fails the unit tests.
+- Since the drift pipeline uses Evidently, `pyproject.toml` pins it too, to 0.7.23 (ADR-0043).
 
 ## ADR-0022: Card history as a pure function over a small state
 
@@ -1308,3 +1309,54 @@ share port 8000. The latency histogram has finer buckets from 10 to 100 ms for t
   three times one scorer.
 - While no scorer runs, Prometheus has no target for it, instead of one that is down.
 - A scale-out run restarts the scorer twice, which also resets its event-time clock.
+
+## ADR-0043: Weekly drift windows in event time, scored by Evidently
+
+### Context
+
+Drift must be checked every 7 days of event time, against the data that the champion was trained on.
+Prefect's schedules use real time, and the event-time clock lives in the scorer's process. Evidently
+picks its method by the number of rows. Up to 1,000 rows it returns p-values, where lower means more
+drift, and above that distances, where higher means more. One gauge cannot show both.
+
+### Decision
+
+- `make drift` is a process of its own. It sets its `SimClock` to the latest decision in Postgres and
+  runs the flow once for each window that has passed. Windows start at the oldest decision and do not
+  overlap, so they do not depend on the speed of the replay or on restarts.
+- The training pipeline saves 10,000 training rows and all holdout scores with each version.
+- The methods are fixed: Wasserstein distance for numbers, Jensen-Shannon distance for `category`. A
+  feature has drifted from 0.1, Evidently's default for both.
+- The PSI of the fraud scores is Evidently's too, but on the log-odds. Evidently makes bins of equal
+  width, and more than 90% of the scores are below 0.01, so on the scores themselves nearly all
+  would be in one bin. It uses only scores of the champion version.
+- A window has drifted if more than 40% of the features have. In the 26 weeks of the `replay` split,
+  normal weeks reach 33% and the weeks before Christmas 53 to 60%
+  ([results](results.md#drift-detection)).
+- The gauges have their own registry, because the scorer imports the same module and would show them
+  as 0. They are on port 8003, because `make docs-serve` uses 8001.
+- Evidently is pinned to 0.7.23, the version that ADR-0021 tested.
+
+### Alternatives considered
+
+- A Prefect schedule: shows the next run in the UI, but follows real time.
+- Checking inside the scorer: has the clock already, but would delay decisions and add Evidently and
+  Prefect to the image.
+- Reading the topic `decisions`: no polling, but the window would have to be kept in memory and read
+  again after each restart.
+- A PSI with ten bins from the quantiles of holdout: sees the same shifts, but is code of our own.
+- A container for the pipeline: restarts by itself, but needs another image. The training pipeline
+  runs on the host as well.
+
+### Consequences
+
+- Nine of the 15 features come from the same amounts and counts of a card, so they drift together. A
+  change of only one feature gives a share of 1/15, far below the alert threshold; `feature_drift`
+  shows it. Tripled amounts in the transactions change the sums and maxima too and exceed it.
+- The scorer reads six partitions, which can be at different days during a fast replay. Decisions that
+  arrive after their window was checked are not counted.
+- The first replayed week shows drift, because every card starts without a history.
+- Versions trained before this change have no reference and cannot be checked. The pipeline then
+  stops with an error; the runbook says how to replace such a champion.
+- Prometheus shows the target `drift` as down while the pipeline does not run. In kind there is no
+  drift pipeline, as there is no Prefect.

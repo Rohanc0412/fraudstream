@@ -19,3 +19,9 @@ scrape_configs:
         type: A
         port: 8000
         refresh_interval: 5s
+
+  # Runs on the host (`make drift`), so the target is down while it is not running. The port is
+  # drift_port in config/monitoring.yaml.
+  - job_name: drift
+    static_configs:
+      - targets: [host.docker.internal:8003]

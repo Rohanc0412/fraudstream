@@ -1,8 +1,10 @@
 """Tests for the metrics module."""
 
+import math
 import socket
 import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -60,20 +62,56 @@ def test_observe_decision_latency_invalid_header_records_nothing(sent_at: bytes 
     assert read_latency("count") == count
 
 
-@pytest.mark.unit
-def test_serve_scorer_metrics_answers_on_configured_port(tmp_path: Path) -> None:
+def fetch_from_free_port(serve: Callable[[Path], None], port_name: str, folder: Path) -> str:
+    """Serve metrics on a free port and return what is on the page."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    path = tmp_path / "monitoring.yaml"
-    path.write_text(f"metrics: {{ scorer_port: {port} }}", encoding="utf-8")
-
-    metrics.serve_scorer_metrics(path)
-
+    path = folder / "monitoring.yaml"
+    path.write_text(f"metrics: {{ {port_name}: {port} }}", encoding="utf-8")
+    serve(path)
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as response:
-        body = response.read().decode()
+        return response.read().decode()
+
+
+@pytest.mark.unit
+def test_serve_scorer_metrics_answers_without_drift_gauges(tmp_path: Path) -> None:
+    body = fetch_from_free_port(metrics.serve_scorer_metrics, "scorer_port", tmp_path)
+
     served = {line.split()[2] for line in body.splitlines() if line.startswith("# TYPE")}
     assert served >= METRIC_NAMES
+    assert not served & {"drift_share", "score_psi", "feature_drift"}
+
+
+@pytest.mark.unit
+def test_serve_drift_metrics_answers_with_exported_values(tmp_path: Path) -> None:
+    metrics.export_drift(0.25, 0.5, {"amt": 0.75})
+
+    body = fetch_from_free_port(metrics.serve_drift_metrics, "drift_port", tmp_path)
+
+    values = [line for line in body.splitlines() if not line.startswith("#")]
+    assert values == ["drift_share 0.25", "score_psi 0.5", 'feature_drift{feature="amt"} 0.75']
+
+
+@pytest.mark.unit
+def test_export_drift_unknown_values_replace_older_ones() -> None:
+    metrics.export_drift(0.25, 0.5, {"amt": 0.75})
+
+    metrics.export_drift(None, None, {})
+
+    share, psi, feature = (
+        metrics.DRIFT_REGISTRY.get_sample_value(name, labels)
+        for name, labels in (
+            ("drift_share", {}),
+            ("score_psi", {}),
+            ("feature_drift", {"feature": "amt"}),
+        )
+    )
+    assert share is not None
+    assert math.isnan(share)
+    assert psi is not None
+    assert math.isnan(psi)
+    assert feature is None
 
 
 @pytest.mark.unit

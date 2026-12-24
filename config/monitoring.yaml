@@ -4,6 +4,15 @@ labels:
 # Prometheus metrics endpoints.
 metrics:
   scorer_port: 8000 # Port on which the scoring consumer serves /metrics
+  drift_port: 8003 # Port on which the drift pipeline serves /metrics; 8001 is for make docs-serve
+# Comparison of recent decisions with the champion's training data.
+drift:
+  drift_window_days: 7 # Days of event time in a window, and between two runs
+  reference_rows: 10000 # Most training rows saved with each model version for the comparison
+  min_window_rows: 1000 # Windows with fewer decisions are not compared
+  feature_threshold: 0.1 # Drift score from which a feature counts as drifted
+  share_alert_threshold: 0.4 # A window has drifted if a larger share of the features has
+  poll_seconds: 5 # Seconds of real time between two looks at the decisions table
 # Load test of the scoring consumer, scripts/run_load_test.py.
 load_test:
   max_lag: 1000 # The replay pauses while this many of its transactions wait to be scored

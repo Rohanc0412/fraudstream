@@ -4,16 +4,17 @@ Purpose: explain the components, how data moves between them, and what is built 
 
 ## Data flow
 
-This is the target design. Ingestion, table validation, the time split, baseline training, the
-local services, client factories, settings, logging and the event-time clock exist today. The
-features from card history and the stores for card state exist too. The batch feature builder uses
-them to write the feature table. The transaction replayer sends the `replay` split to Kafka and
-stores its labels in Postgres; nothing reads the labels yet. The scoring consumer reads the
-transactions and writes a decision for each. In shadow mode it also stores what the challenger
-would have decided. The API scores single transactions in the same way, but stores nothing. The
-training pipeline reads the feature table, registers a model version and makes it the champion if
-it passes the promotion gate. Baseline training logs a run to MLflow for comparison and registers
-nothing.
+This is the target design. Ingestion, table validation, the time split, baseline training, the local
+services, client factories, settings, logging and the event-time clock exist today. The features
+from card history and the stores for card state exist too. The batch feature builder uses them to
+write the feature table. The transaction replayer sends the `replay` split to Kafka and stores its
+labels in Postgres; nothing reads the labels yet. The scoring consumer reads the transactions and
+writes a decision for each. In shadow mode it also stores what the challenger would have decided.
+The API scores single transactions in the same way, but stores nothing. The training pipeline reads
+the feature table, registers a model version and makes it the champion if it passes the promotion
+gate. The drift pipeline compares each week of decisions with the champion's training data and shows
+the result to Prometheus; it does not start a training yet. Baseline training logs a run to MLflow
+for comparison and registers nothing.
 
 ```mermaid
 flowchart LR
@@ -32,7 +33,8 @@ flowchart LR
     scorer -->|decision rows, shadow scores| postgres[(Postgres)]
     scorer -->|decisions topic| console[Console API]
     scorer -->|invalid messages| dlq[transactions.dlq]
-    postgres --> drift[Drift detection]
+    postgres -->|decisions of a week| drift[Drift pipeline]
+    registry -->|reference of the champion| drift
     drift -->|retrain| training[Training pipeline]
     training -->|promotion gate| registry
 ```
@@ -43,7 +45,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    validate --> build_features --> tune --> train_final --> evaluate --> choose_thresholds --> register
+    validate --> build_features --> tune --> train_final --> evaluate --> save_drift_reference --> choose_thresholds --> register
     register --> gate_and_promote
 ```
 
@@ -54,6 +56,7 @@ flowchart LR
 | `tune` | `train`, `val` | Best parameters; one child run per trial |
 | `train_final` | `train` | The model |
 | `evaluate` | `holdout` | PR-AUC, recall at 1% FPR and `slices.json` |
+| `save_drift_reference` | `train`, `holdout` scores | Artifact folder `drift_reference` for the [drift pipeline](#drift-pipeline) |
 | `choose_thresholds` | `val` | Decline and review thresholds |
 | `register` | | New version of `fraud-scorer` with its tags |
 | `gate_and_promote` | `holdout` | Moves `champion` to the new version if it passes the gate |
@@ -104,6 +107,31 @@ is safe to repeat ([ADR-0031](decisions.md)).
 | Invalid and too large | If that does not fit into Kafka's size limit: the first 10,000 bytes, `error` and the headers `source_topic`, `source_partition`, `source_offset` and `source_bytes` |
 | Metrics | Port 8000, path `/metrics`; see [Metrics](#metrics) |
 
+## Drift pipeline
+
+`make drift` runs next to the scorer. It reads the time of the latest decision every 5 s, sets its
+event-time clock to it, and runs one Prefect flow for each 7-day window that has passed. The first
+window starts at the oldest decision. After a restart, it continues with the latest window that has
+passed.
+
+```mermaid
+flowchart LR
+    clock[clock passes the end of a window] --> load_reference --> load_window --> detect --> export[set gauges]
+```
+
+| Compared | Reference | Window | Score |
+| --- | --- | --- | --- |
+| Each feature | Sample of 10,000 rows that the champion was trained on | Features of all decisions | Wasserstein distance in standard deviations; Jensen-Shannon distance for `category` |
+| Fraud scores | The champion's scores on `holdout` | Scores that the champion version gave | Population stability index (PSI) of the log-odds |
+
+A feature has drifted from a score of 0.1. The window has drifted if more than 40% of the features
+have, and the log entry `checked drift` is then a warning. A window with fewer than 1,000 decisions
+is not compared. The settings are under `drift` in `config/monitoring.yaml`, and the reasons in
+[ADR-0043](decisions.md#adr-0043-weekly-drift-windows-in-event-time-scored-by-evidently).
+
+The reference is in the MLflow run of each version, in the folder `drift_reference`:
+`features.parquet` and `holdout_scores.parquet`.
+
 ## Scoring over HTTP
 
 `POST /score` and the scoring consumer both call `score_transaction` in
@@ -113,8 +141,8 @@ states. The request format is on the [API](api.md#scoring-endpoints) page.
 
 ## Metrics
 
-Prometheus scrapes Redpanda and every scorer container, found by DNS, every 15 s. Every metric of
-the scorer is defined in `src/fraudstream/monitoring/metrics.py`.
+Prometheus scrapes Redpanda, the drift pipeline and every scorer container, found by DNS, every
+15 s. Every metric of the scorer and the drift pipeline is defined in `src/fraudstream/monitoring/metrics.py`.
 
 | Metric | Type | Meaning |
 | --- | --- | --- |
@@ -124,6 +152,17 @@ the scorer is defined in `src/fraudstream/monitoring/metrics.py`.
 | `scoring_errors_total` | Counter by `kind` | Errors that the scorer survived |
 | `dlq_total` | Counter | Messages sent to `transactions.dlq` |
 | `duplicates_skipped_total` | Counter | Transactions that were already processed |
+
+The drift pipeline serves its own metrics on port 8003. They keep the values of the latest window:
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `drift_share` | Gauge | Share of the features that have drifted, from 0 to 1 |
+| `score_psi` | Gauge | PSI of the champion's scores against `holdout`; 0 means no change |
+| `feature_drift` | Gauge by `feature` | Drift score of the feature; higher means more drift |
+
+Until a window has been compared, `drift_share` and `score_psi` are NaN and `feature_drift` is
+missing. `score_psi` is also NaN if the champion made too few decisions in the window.
 
 The kinds of error are `shadow_scoring` (the challenger failed in shadow mode), `challenger_load` (it
 could not be loaded) and `model_refresh` (the aliases or the champion could not be read). Any other
@@ -156,7 +195,9 @@ each partition minus the offset that the group `fraudstream-scorer` has committe
 | Transaction replayer | `src/fraudstream/streaming/transaction_replayer.py` | Built |
 | Scoring consumer | `src/fraudstream/streaming/scoring_consumer.py` | Built |
 | Model routing | `src/fraudstream/serving/model_router.py` | Built; no stage writes the rollout keys yet |
-| Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer |
+| Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer and the drift pipeline |
+| Drift detection | `src/fraudstream/monitoring/drift_detector.py` | Built |
+| Drift pipeline | `src/fraudstream/pipelines/drift_pipeline.py` | Built; runs on the host, does not start a training yet |
 | Dashboard | `observability/grafana/dashboards/scoring.json` | Built |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
@@ -186,7 +227,7 @@ only.
 | Prefect | Pipeline scheduling and run history | `prefect:4200` | `prefect-data` |
 | Scorer | Scoring consumer, metrics on port 8000 | `scorer:8000` | None |
 | API | `POST /score` | `api:8000` | None |
-| Prometheus | Scrapes itself, Redpanda and the scorer | `prometheus:9090` | `prometheus-data` |
+| Prometheus | Scrapes itself, Redpanda, the scorer and, on the host, the drift pipeline | `prometheus:9090` | `prometheus-data` |
 | Grafana | Dashboards from Git, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
 
 ## Kubernetes
@@ -232,7 +273,7 @@ the consumer group `fraudstream-scorer`, so each partition, and with it each car
 | `decisions` | Kafka topic, 6 partitions | One message per decision, keyed by `card_id`; repeated after some crashes |
 | `transactions.dlq` | Kafka topic, 1 partition | Messages that fail validation |
 | `labels` | Postgres table | Fraud label of each replayed transaction |
-| `decisions` | Postgres table | One decision per transaction |
+| `decisions` | Postgres table, indexed by `ts` | One decision per transaction |
 | `shadow_scores` | Postgres table | What the challenger would have decided, one row per transaction in shadow mode |
 | `schema_migrations` | Postgres table | Names of the migrations that have run |
 | `fraud-scorer` | MLflow registered model | One version per training pipeline run |

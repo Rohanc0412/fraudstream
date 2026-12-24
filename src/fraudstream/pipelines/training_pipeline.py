@@ -1,9 +1,10 @@
 """Train, evaluate and register a fraud model as one Prefect flow.
 
-Runs after ingestion: validate, build_features, tune, train_final, evaluate, choose_thresholds,
-register, gate_and_promote. It upholds two design rules: splits are by time, so tuning and
-thresholds use val while the reported metrics and the gate use holdout; and thresholds are tags of
-the model version. A new version becomes champion only if it passes the gate or is the first one.
+Runs after ingestion: validate, build_features, tune, train_final, evaluate, save_drift_reference,
+choose_thresholds, register, gate_and_promote. It upholds two design rules: splits are by time, so
+tuning and thresholds use val while the reported metrics and the gate use holdout; and thresholds
+are tags of the model version. A new version becomes champion only if it passes the gate or is the
+first one.
 
 Usage: uv run python -m fraudstream.pipelines.training_pipeline [--input PATH] [--features-dir PATH]
 [--profile NAME] [--trials N] [--offline]
@@ -38,6 +39,12 @@ from fraudstream.exceptions import DataValidationError
 from fraudstream.features.batch_feature_builder import DEFAULT_OUTPUT_DIR, build_features
 from fraudstream.features.feature_engineering import select_model_inputs
 from fraudstream.logging_config import get_logger
+from fraudstream.monitoring.drift_detector import (
+    DRIFT_REFERENCE_PATH,
+    create_reference,
+    load_drift_config,
+    write_reference,
+)
 from fraudstream.registry.model_aliases import CHAMPION, ModelAliases
 from fraudstream.registry.model_loader import (
     DECLINE_THRESHOLD_TAG,
@@ -166,6 +173,23 @@ def evaluate_on_holdout(holdout: pd.DataFrame, scores: npt.NDArray[np.float64]) 
     return metrics
 
 
+@task(name="save_drift_reference", cache_policy=NO_CACHE)
+def save_drift_reference(
+    train: pd.DataFrame, holdout_scores: npt.NDArray[np.float64], max_rows: int, seed: int
+) -> None:
+    """Attach what the drift pipeline compares new traffic with to the active run.
+
+    Args:
+        train: Feature table rows of the train split.
+        holdout_scores: Fraud score of each row of the holdout split.
+        max_rows: Most training rows to save.
+        seed: Seed of the random sample of rows.
+    """
+    with TemporaryDirectory() as folder:
+        write_reference(create_reference(train, holdout_scores, max_rows, seed), Path(folder))
+        mlflow.log_artifacts(folder, DRIFT_REFERENCE_PATH)
+
+
 @task(name="choose_thresholds", cache_policy=NO_CACHE)
 def choose_thresholds_on_val(val: pd.DataFrame, scores: npt.NDArray[np.float64]) -> Thresholds:
     """Choose the decline and review thresholds.
@@ -262,6 +286,7 @@ def training_pipeline(
     """
     model_config = load_model_config()
     tuning_config = load_tuning_config(n_trials)
+    drift_config = load_drift_config()
     load_gate_config()  # Invalid limits must also fail before the training.
     # Connect first, so an unreachable server fails before the training, not after it.
     experiment_id = select_store(model_config.experiment_name, is_offline)
@@ -278,6 +303,9 @@ def training_pipeline(
 
         holdout_scores = score(model, holdout)
         metrics = evaluate_on_holdout(holdout, holdout_scores)
+        save_drift_reference(
+            train, holdout_scores, drift_config.reference_rows, int(model_config.params["seed"])
+        )
         thresholds = choose_thresholds_on_val(val, score(model, val))
         metrics["false_decline_rate"] = false_decline_rate(
             holdout["is_fraud"], holdout_scores, thresholds.decline_threshold
