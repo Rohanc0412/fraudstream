@@ -23,7 +23,8 @@ from fraudstream.monitoring.drift_detector import (
     write_reference,
 )
 from fraudstream.monitoring.metrics import DRIFT_REGISTRY
-from fraudstream.pipelines.drift_pipeline import SELECT_EVENT_SPAN, drift_pipeline, follow_decisions
+from fraudstream.pipelines.drift_pipeline import drift_pipeline
+from fraudstream.pipelines.event_time_schedule import SELECT_EVENT_SPAN, follow_decisions
 from fraudstream.settings import Settings
 from fraudstream.sim_clock import SimClock
 from fraudstream.streaming.scoring_consumer import INSERT_DECISION

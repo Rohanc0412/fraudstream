@@ -1,9 +1,9 @@
 """Measurements of the running system: the only home of metrics.
 
-The scoring consumer counts its work here, the drift pipeline sets its gauges, and Prometheus
-collects the numbers of both over HTTP. The module also holds the one wall-clock read that the
-pipeline stages may use. The replayer stamps each message with it, so that the time from sending to
-decision can be measured. Everything else runs on event time.
+The scoring consumer counts its work here, the drift and label pipelines set their gauges, and
+Prometheus collects the numbers of each over HTTP. The module also holds the one wall-clock read
+that the pipeline stages may use. The replayer stamps each message with it, so that the time from
+sending to decision can be measured. Everything else runs on event time.
 """
 
 import time
@@ -59,8 +59,10 @@ DEAD_LETTERS = Counter("dlq_total", "Messages that failed validation and went to
 DUPLICATES_SKIPPED = Counter(
     "duplicates_skipped_total", "Transactions skipped because they were already processed."
 )
-# A registry of its own, because the scorer imports this module too and would show the gauges as 0.
+# Registries of their own, because each process imports this whole module and would also show the
+# gauges that only another one sets.
 DRIFT_REGISTRY = CollectorRegistry()
+LABEL_REGISTRY = CollectorRegistry()
 DRIFT_SHARE = Gauge(
     "drift_share",
     "Share of the features that drifted in the latest window; NaN if unknown.",
@@ -77,8 +79,31 @@ FEATURE_DRIFT = Gauge(
     ["feature"],
     registry=DRIFT_REGISTRY,
 )
-# Gauges start at 0, which would read as no drift before the first window has been checked.
-for _gauge in (DRIFT_SHARE, SCORE_PSI):
+LIVE_PR_AUC = Gauge(
+    "live_pr_auc",
+    "Average precision of the live scores on recently released labels; NaN if unknown.",
+    registry=LABEL_REGISTRY,
+)
+CAPTURE_RATE = Gauge(
+    "capture_rate",
+    "Share of the fraud in recently released labels that was reviewed or declined; NaN if unknown.",
+    registry=LABEL_REGISTRY,
+)
+FRAUD_DOLLARS_CAUGHT = Gauge(
+    "fraud_dollars_caught",
+    "Amount of the fraud in recently released labels that was reviewed or declined.",
+    registry=LABEL_REGISTRY,
+)
+LABELS_RELEASED = Gauge(
+    "labels_released",
+    "Chargeback labels whose delay has passed, since the first transaction.",
+    registry=LABEL_REGISTRY,
+)
+# Gauges start at 0, which would read as a measured value before the first run.
+for _gauge in (
+    *(DRIFT_SHARE, SCORE_PSI),
+    *(LIVE_PR_AUC, CAPTURE_RATE, FRAUD_DOLLARS_CAUGHT, LABELS_RELEASED),
+):
     _gauge.set(float("nan"))
 # Starts every kind at 0, or Prometheus would miss the increase from nothing to the first error.
 for _kind in (SHADOW_SCORING, CHALLENGER_LOAD, MODEL_REFRESH):
@@ -125,6 +150,26 @@ def export_drift(
         FEATURE_DRIFT.labels(feature).set(drift)
 
 
+def export_live_performance(
+    live_pr_auc: float | None,
+    capture_rate: float | None,
+    fraud_dollars_caught: float,
+    labels_released: int,
+) -> None:
+    """Replace the live performance gauges with the values of a new window.
+
+    Args:
+        live_pr_auc: Average precision of the scores; None if unknown.
+        capture_rate: Share of the fraud that was reviewed or declined; None if unknown.
+        fraud_dollars_caught: Amount of the fraud that was reviewed or declined.
+        labels_released: Number of labels released since the first transaction.
+    """
+    LIVE_PR_AUC.set(float("nan") if live_pr_auc is None else live_pr_auc)
+    CAPTURE_RATE.set(float("nan") if capture_rate is None else capture_rate)
+    FRAUD_DOLLARS_CAUGHT.set(fraud_dollars_caught)
+    LABELS_RELEASED.set(labels_released)
+
+
 def serve_scorer_metrics(path: Path = MONITORING_CONFIG_PATH) -> None:
     """Serve the scorer's metrics at /metrics from a background thread.
 
@@ -146,8 +191,25 @@ def serve_drift_metrics(path: Path = MONITORING_CONFIG_PATH) -> None:
     Raises:
         OSError: If the port is in use.
     """
-    # Runs on the host, where no port is open to other machines. The scorer runs in a container.
-    start_http_server(_read_port("drift_port", path), addr="127.0.0.1", registry=DRIFT_REGISTRY)
+    _serve_on_host("drift_port", path, DRIFT_REGISTRY)
+
+
+def serve_label_metrics(path: Path = MONITORING_CONFIG_PATH) -> None:
+    """Serve the live performance gauges at /metrics from a background thread.
+
+    Args:
+        path: YAML file with ``metrics.label_port``.
+
+    Raises:
+        OSError: If the port is in use.
+    """
+    _serve_on_host("label_port", path, LABEL_REGISTRY)
+
+
+def _serve_on_host(port_name: str, path: Path, registry: CollectorRegistry) -> None:
+    # Pipelines run on the host, where no port is open to other machines. The scorer runs in a
+    # container.
+    start_http_server(_read_port(port_name, path), addr="127.0.0.1", registry=registry)
 
 
 def _read_port(name: str, path: Path) -> int:

@@ -43,7 +43,7 @@ type DeliveryCallback = Callable[[KafkaError | None, Message], None]
 INSERT_LABEL = """
     INSERT INTO labels (trans_num, is_fraud, ts, available_at, source)
     VALUES (%s, %s, %s, %s, 'chargeback')
-    ON CONFLICT (trans_num) DO NOTHING
+    ON CONFLICT (trans_num, source) DO NOTHING
 """
 
 

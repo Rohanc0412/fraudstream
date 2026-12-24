@@ -28,6 +28,9 @@ Run `make help` for the full list.
 | `curl http://127.0.0.1:8003/metrics` | Read the drift gauges while `make drift` runs |
 | `make verify-t22` | Check drift detection on the test fixture |
 | `make verify-t22-stack` | Check the drift pipeline with the real Postgres and MLflow |
+| `make labels` | Measure the live model every simulated day until stopped with Ctrl+C |
+| `curl http://127.0.0.1:8004/metrics` | Read the live metrics while `make labels` runs |
+| `make verify-t23` | Check the label delay, the live metrics and their schedule; needs `make up` |
 | `make load-test` | Measure the capacity of one scorer for 10 minutes and append a row to `docs/results.md` |
 | `make load-test MODE=steady` | The same at 100 events per second, for the latency at normal load |
 | `make load-test MODE=scale-out` | The capacity of 3 scorers; one is left afterwards |
@@ -120,6 +123,12 @@ champion's, and give it the alias `champion`. The scorer changes to it within 30
 
 `score_psi` covers only decisions of the champion version, so after a change of champion it stays
 empty until that version has made 1,000 decisions in one window.
+
+`make labels` needs `make up` and `make migrate`. It measures the latest simulated day that has
+passed, then each new one while a replay runs. The first labels are released after 30 simulated
+days, so replay more than 30 days to see values. As with `make drift`, do not run a load test at the
+same time. The gauges are on port 8004 (`metrics.label_port` in `config/monitoring.yaml`); what is
+said above about port 8003 applies to it too.
 
 `make load-test` needs `make scorer` and a scorer that has caught up. `MODE=scale-out` starts two
 more scorers with `docker compose up --scale scorer=3` and removes them at the end, also after an
@@ -235,6 +244,7 @@ The services listen on 127.0.0.1 only.
 | 8001 | `make docs-serve` |
 | 8002 | HTTP API |
 | 8003 | Drift gauges, at `/metrics` |
+| 8004 | Live performance gauges, at `/metrics` |
 | 9090 | Prometheus |
 | 9092 | Redpanda (Kafka API) |
 
@@ -280,6 +290,10 @@ The services listen on 127.0.0.1 only.
 | `ModelRegistryError`: has no `drift_reference` | The champion was trained before references were saved | See [Commands](#commands) |
 | Target `drift` is down | `make drift` is not running, or Docker runs on Linux | Run it; on Linux use `curl` |
 | `drift_share` is NaN | No window has passed, or the latest one has under 1,000 decisions | Replay 7 days or more |
+| Target `labels` is down | `make labels` is not running, or Docker runs on Linux | Run it; on Linux use `curl` |
+| `live_pr_auc` and `capture_rate` are NaN | No fraud label has been released yet | Replay more than 30 days |
+| `ConfigurationError`: needs `live_performance` values | Invalid settings | Fix `config/monitoring.yaml` |
+| `InvalidColumnReference`: no unique constraint matching `ON CONFLICT` | Migration 0005 has not run | Run `make migrate` |
 | `ConfigurationError`: needs drift values | Invalid `drift` settings | Fix `config/monitoring.yaml` |
 | p99 latency stays at 30 s | It is 30 s or more, the end of the last bucket | Look at the consumer lag |
 | Latency is empty during a replay | All its transactions were processed before | Replay other days |

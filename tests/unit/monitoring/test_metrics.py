@@ -75,12 +75,13 @@ def fetch_from_free_port(serve: Callable[[Path], None], port_name: str, folder: 
 
 
 @pytest.mark.unit
-def test_serve_scorer_metrics_answers_without_drift_gauges(tmp_path: Path) -> None:
+def test_serve_scorer_metrics_answers_without_pipeline_gauges(tmp_path: Path) -> None:
     body = fetch_from_free_port(metrics.serve_scorer_metrics, "scorer_port", tmp_path)
 
     served = {line.split()[2] for line in body.splitlines() if line.startswith("# TYPE")}
     assert served >= METRIC_NAMES
     assert not served & {"drift_share", "score_psi", "feature_drift"}
+    assert not served & {"live_pr_auc", "capture_rate", "fraud_dollars_caught", "labels_released"}
 
 
 @pytest.mark.unit
@@ -112,6 +113,42 @@ def test_export_drift_unknown_values_replace_older_ones() -> None:
     assert psi is not None
     assert math.isnan(psi)
     assert feature is None
+
+
+@pytest.mark.unit
+def test_serve_label_metrics_answers_with_exported_values(tmp_path: Path) -> None:
+    metrics.export_live_performance(0.75, 0.5, 1234.5, 10)
+
+    body = fetch_from_free_port(metrics.serve_label_metrics, "label_port", tmp_path)
+
+    values = [line for line in body.splitlines() if not line.startswith("#")]
+    assert values == [
+        "live_pr_auc 0.75",
+        "capture_rate 0.5",
+        "fraud_dollars_caught 1234.5",
+        "labels_released 10.0",
+    ]
+
+
+@pytest.mark.unit
+def test_export_live_performance_unknown_values_replace_older_ones() -> None:
+    metrics.export_live_performance(0.75, 0.5, 1234.5, 10)
+
+    metrics.export_live_performance(None, None, 0, 0)
+
+    values = {
+        name: metrics.LABEL_REGISTRY.get_sample_value(name)
+        for name in ("live_pr_auc", "capture_rate", "fraud_dollars_caught", "labels_released")
+    }
+    assert values == pytest.approx(
+        {
+            "live_pr_auc": math.nan,
+            "capture_rate": math.nan,
+            "fraud_dollars_caught": 0,
+            "labels_released": 0,
+        },
+        nan_ok=True,
+    )
 
 
 @pytest.mark.unit

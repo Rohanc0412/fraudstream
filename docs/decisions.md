@@ -1360,3 +1360,50 @@ drift, and above that distances, where higher means more. One gauge cannot show 
   stops with an error; the runbook says how to replace such a champion.
 - Prometheus shows the target `drift` as down while the pipeline does not run. In kind there is no
   drift pipeline, as there is no Prefect.
+
+## ADR-0044: Live metrics from chargebacks released in the last 30 days
+
+### Context
+
+Drift shows that the traffic has changed, not that the decisions got worse. Only labels show that, and
+they arrive 30 days late. The `labels` table holds all of them from the start of a replay (ADR-0029).
+Analysts will add labels of their own, but the table allowed one label per transaction.
+
+### Decision
+
+- A label is released once event time has reached its `available_at`. This is a condition in the
+  query, not a stored state, so a run can be repeated and gives the same result.
+- `make labels` runs once per simulated day. The schedule of the drift pipeline moved to
+  `pipelines/event_time_schedule.py`, and both pipelines use it. A run uses the end of its day as
+  "now", so a pipeline that is behind does not see later labels.
+- The window is the 30 days before "now", by `available_at`. Over the `replay` split it holds 252 to
+  429 frauds. With 7 days it would be 48 to 148, and the capture rate would move between 0.89 and 1.00
+  without a change of model ([results](results.md#live-performance)).
+- The metrics use chargebacks only. Analysts look mostly at transactions that the model has flagged,
+  so with their labels the capture rate would look better than it is.
+- The primary key of `labels` is `trans_num` with `source`, so an analyst's verdict is stored next to
+  the chargeback. A check allows no other sources.
+- Fraud without a decision counts as missed, because nobody stopped it.
+- The gauges have their own registry and port 8004, for the reasons in ADR-0043.
+
+### Alternatives considered
+
+- A column `released` that the job sets: easy to query, but a second truth next to `available_at`,
+  and it must be reset for every new replay.
+- A window by transaction time: the same rows while every label takes 30 days, but it would miss
+  labels that take longer.
+- One label per transaction, replaced by the analyst: a reviewed fraud would lose its chargeback and
+  drop out of the capture rate.
+- An index on `available_at`: a window is about a sixth of the table, and Postgres reads the whole
+  table in under 0.1 s. Not needed at one query per simulated day.
+
+### Consequences
+
+- The metrics describe decisions that are 30 to 60 days old. Drift detection stays the early warning.
+- The window can mix model versions after a promotion or during a canary. The gauges measure the
+  system as a whole, not one version.
+- Declined transactions get chargeback labels too, because the data has a label for everything. In
+  reality a declined payment has no chargeback, so its label would have to come from elsewhere.
+- The replayer needs migration 0005, because its `ON CONFLICT` names the new key.
+- As with drift, decisions of a scorer that is more than 30 days behind on one partition are missing
+  at first. The next runs include them while their labels are in the window.

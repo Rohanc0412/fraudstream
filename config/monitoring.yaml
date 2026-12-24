@@ -1,10 +1,15 @@
 # Fraud labels, which arrive as chargebacks some time after the transaction.
 labels:
   delay_days: 30 # Days of event time from a transaction until its label may be used
+# Quality of the decisions, measured with the labels that have been released.
+live_performance:
+  window_days: 30 # Days of event time in which the measured labels were released
+  poll_seconds: 5 # Seconds of real time between two looks at the decisions table
 # Prometheus metrics endpoints.
 metrics:
   scorer_port: 8000 # Port on which the scoring consumer serves /metrics
   drift_port: 8003 # Port on which the drift pipeline serves /metrics; 8001 is for make docs-serve
+  label_port: 8004 # Port on which the label pipeline serves /metrics; 8002 is the API
 # Comparison of recent decisions with the champion's training data.
 drift:
   drift_window_days: 7 # Days of event time in a window, and between two runs
