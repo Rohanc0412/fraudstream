@@ -24,6 +24,10 @@ Run `make help` for the full list.
 | `make scorer` | Build and start the scoring consumer in a container |
 | `docker compose stop scorer` | Stop the scoring consumer; it continues where it stopped |
 | `make api` | Build and start the HTTP API in a container |
+| `make drift` | Check each week of decisions for drift until stopped with Ctrl+C |
+| `curl http://127.0.0.1:8003/metrics` | Read the drift gauges while `make drift` runs |
+| `make verify-t22` | Check drift detection on the test fixture |
+| `make verify-t22-stack` | Check the drift pipeline with the real Postgres and MLflow |
 | `make load-test` | Measure the capacity of one scorer for 10 minutes and append a row to `docs/results.md` |
 | `make load-test MODE=steady` | The same at 100 events per second, for the latency at normal load |
 | `make load-test MODE=scale-out` | The capacity of 3 scorers; one is left afterwards |
@@ -100,6 +104,22 @@ stop. The scorer reads both keys every 100 events, so a change waits for up to 9
 a restart. Both need a version with the alias `challenger`.
 
 Shadow mode needs the table `shadow_scores`: run `make migrate` before `make scorer`.
+
+`make drift` needs `make up`, `make migrate` and a champion that was trained with a drift reference.
+It checks the latest 7 days that have passed, then each new week of event time while a replay runs.
+Do not run a load test at the same time: its decisions would count as traffic. The gauges are on port
+8003 (`metrics.drift_port` in `config/monitoring.yaml`), because `make docs-serve` uses 8001. If you
+change the port, change it in `observability/prometheus/prometheus.yml` too. The port is open on
+127.0.0.1 only. Docker Desktop lets the Prometheus container reach it; with Docker on Linux, read the
+gauges with `curl`.
+
+A version trained before 2026-12-24 has no drift reference. To give the champion one, run `make
+train`. With unchanged data the gate rejects the new version, because it equals the champion. Then
+open the new version of `fraud-scorer` at <http://127.0.0.1:5000>, compare its tags with the
+champion's, and give it the alias `champion`. The scorer changes to it within 30 s.
+
+`score_psi` covers only decisions of the champion version, so after a change of champion it stays
+empty until that version has made 1,000 decisions in one window.
 
 `make load-test` needs `make scorer` and a scorer that has caught up. `MODE=scale-out` starts two
 more scorers with `docker compose up --scale scorer=3` and removes them at the end, also after an
@@ -214,6 +234,7 @@ The services listen on 127.0.0.1 only.
 | 8000 | Scorer metrics, at `/metrics` |
 | 8001 | `make docs-serve` |
 | 8002 | HTTP API |
+| 8003 | Drift gauges, at `/metrics` |
 | 9090 | Prometheus |
 | 9092 | Redpanda (Kafka API) |
 
@@ -256,6 +277,10 @@ The services listen on 127.0.0.1 only.
 | Scorer logs `cannot score in shadow` | The challenger is broken | Turn shadow mode off; decisions go on |
 | Target `scorer` is down | The scorer is stopped or restarts in a loop | Run `make scorer`, read its log |
 | Target `scorer` is down, but the scorer is healthy | Prometheus has an old configuration | `docker compose restart prometheus` |
+| `ModelRegistryError`: has no `drift_reference` | The champion was trained before references were saved | See [Commands](#commands) |
+| Target `drift` is down | `make drift` is not running, or Docker runs on Linux | Run it; on Linux use `curl` |
+| `drift_share` is NaN | No window has passed, or the latest one has under 1,000 decisions | Replay 7 days or more |
+| `ConfigurationError`: needs drift values | Invalid `drift` settings | Fix `config/monitoring.yaml` |
 | p99 latency stays at 30 s | It is 30 s or more, the end of the last bucket | Look at the consumer lag |
 | Latency is empty during a replay | All its transactions were processed before | Replay other days |
 | Scorer logs `cannot refresh models` | MLflow is away, or the champion is broken | Fix it; old models score on |

@@ -1,16 +1,24 @@
 """Measurements of the running system: the only home of metrics.
 
-The scoring consumer counts its work here, and Prometheus collects the numbers over HTTP. The module
-also holds the one wall-clock read that the pipeline stages may use. The replayer stamps each
-message with it, so that the time from sending to decision can be measured. Everything else runs on
-event time.
+The scoring consumer counts its work here, the drift pipeline sets its gauges, and Prometheus
+collects the numbers of both over HTTP. The module also holds the one wall-clock read that the
+pipeline stages may use. The replayer stamps each message with it, so that the time from sending to
+decision can be measured. Everything else runs on event time.
 """
 
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
-from prometheus_client import Counter, Histogram, start_http_server
+from prometheus_client import (
+    REGISTRY,
+    CollectorRegistry,
+    Counter,
+    Gauge,
+    Histogram,
+    start_http_server,
+)
 
 MONITORING_CONFIG_PATH = Path("config/monitoring.yaml")
 NANOSECONDS_PER_SECOND = 1e9
@@ -51,6 +59,27 @@ DEAD_LETTERS = Counter("dlq_total", "Messages that failed validation and went to
 DUPLICATES_SKIPPED = Counter(
     "duplicates_skipped_total", "Transactions skipped because they were already processed."
 )
+# A registry of its own, because the scorer imports this module too and would show the gauges as 0.
+DRIFT_REGISTRY = CollectorRegistry()
+DRIFT_SHARE = Gauge(
+    "drift_share",
+    "Share of the features that drifted in the latest window; NaN if unknown.",
+    registry=DRIFT_REGISTRY,
+)
+SCORE_PSI = Gauge(
+    "score_psi",
+    "Population stability index of the champion's scores against holdout; NaN if unknown.",
+    registry=DRIFT_REGISTRY,
+)
+FEATURE_DRIFT = Gauge(
+    "feature_drift",
+    "Drift score of a feature in the latest window, higher for more drift; missing if unknown.",
+    ["feature"],
+    registry=DRIFT_REGISTRY,
+)
+# Gauges start at 0, which would read as no drift before the first window has been checked.
+for _gauge in (DRIFT_SHARE, SCORE_PSI):
+    _gauge.set(float("nan"))
 # Starts every kind at 0, or Prometheus would miss the increase from nothing to the first error.
 for _kind in (SHADOW_SCORING, CHALLENGER_LOAD, MODEL_REFRESH):
     SCORING_ERRORS.labels(_kind)
@@ -79,8 +108,25 @@ def observe_decision_latency(sent_at: str | bytes | None) -> None:
     EVENT_TO_DECISION_SECONDS.observe(max(elapsed_ns, 0) / NANOSECONDS_PER_SECOND)
 
 
+def export_drift(
+    drift_share: float | None, score_psi: float | None, feature_drift: Mapping[str, float]
+) -> None:
+    """Replace the drift gauges with the values of a new window.
+
+    Args:
+        drift_share: Share of the features that drifted; None if unknown.
+        score_psi: Population stability index of the scores; None if unknown.
+        feature_drift: Drift score of each feature; empty if unknown.
+    """
+    DRIFT_SHARE.set(float("nan") if drift_share is None else drift_share)
+    SCORE_PSI.set(float("nan") if score_psi is None else score_psi)
+    FEATURE_DRIFT.clear()
+    for feature, drift in feature_drift.items():
+        FEATURE_DRIFT.labels(feature).set(drift)
+
+
 def serve_scorer_metrics(path: Path = MONITORING_CONFIG_PATH) -> None:
-    """Serve the metrics of this process at /metrics from a background thread.
+    """Serve the scorer's metrics at /metrics from a background thread.
 
     Args:
         path: YAML file with ``metrics.scorer_port``.
@@ -88,4 +134,21 @@ def serve_scorer_metrics(path: Path = MONITORING_CONFIG_PATH) -> None:
     Raises:
         OSError: If the port is in use.
     """
-    start_http_server(yaml.safe_load(path.read_text(encoding="utf-8"))["metrics"]["scorer_port"])
+    start_http_server(_read_port("scorer_port", path), registry=REGISTRY)
+
+
+def serve_drift_metrics(path: Path = MONITORING_CONFIG_PATH) -> None:
+    """Serve the drift gauges at /metrics from a background thread.
+
+    Args:
+        path: YAML file with ``metrics.drift_port``.
+
+    Raises:
+        OSError: If the port is in use.
+    """
+    # Runs on the host, where no port is open to other machines. The scorer runs in a container.
+    start_http_server(_read_port("drift_port", path), addr="127.0.0.1", registry=DRIFT_REGISTRY)
+
+
+def _read_port(name: str, path: Path) -> int:
+    return int(yaml.safe_load(path.read_text(encoding="utf-8"))["metrics"][name])

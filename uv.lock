@@ -1002,7 +1002,7 @@ scoring = [
 [package.metadata]
 requires-dist = [
     { name = "confluent-kafka", specifier = ">=2.16.2" },
-    { name = "evidently", specifier = ">=0.7.23" },
+    { name = "evidently", specifier = "==0.7.23" },
     { name = "fastapi", specifier = ">=0.165.2" },
     { name = "lightgbm", specifier = ">=4.7.0" },
     { name = "mlflow", specifier = ">=3.19.0" },

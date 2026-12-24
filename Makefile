@@ -14,10 +14,11 @@ KAGGLE := uv run kaggle
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
 	lint-workflows lint-dockerfiles scan-secrets audit-packages \
-	train train-smoke train-fixture topics migrate scorer api load-test load-test-api fixture-table kind-up kind-down \
+	train train-smoke train-fixture topics migrate scorer api drift load-test load-test-api fixture-table kind-up kind-down \
 	verify verify-stack verify-compose verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
-	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21
+	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
+	verify-t22 verify-t22-stack
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -98,6 +99,9 @@ scorer: ## Start the scoring consumer (needs make up, topics, migrate and a cham
 api: ## Start the HTTP API on port 8002 (needs make up and a champion from make train)
 	docker compose up -d --build --wait api
 
+drift: ## Check each week of decisions for drift until stopped (needs make up, migrate and a champion)
+	uv run python -m fraudstream.pipelines.drift_pipeline
+
 MODE := capacity
 load-test: ## Load the scorer for 10 minutes; MODE=capacity, steady or scale-out (needs make scorer)
 	uv run python -m scripts.run_load_test --mode $(MODE)
@@ -151,11 +155,11 @@ train-smoke train-fixture: fixture-table
 	uv run python -m fraudstream.pipelines.training_pipeline --input $(SMOKE_INPUT) --profile fixture \
 		--trials 3 $(OFFLINE)
 
-verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 ## Run every check that needs no running services
+verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 ## Run every check that needs no running services
 
 verify-stack: verify-compose verify-t19 ## Run every check that needs running services
 
-verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
+verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -251,3 +255,9 @@ verify-t21: ## Verify POST /score and a 1-minute load test per mode (needs make 
 	docker compose up -d --build --wait prometheus scorer api
 	uv run pytest -q -m integration tests/integration/test_load_test.py
 	$(MAKE) --no-print-directory load-test-api
+
+verify-t22: ## Verify drift detection, its schedule in event time and its gauges on the test fixture
+	uv run pytest -q tests/unit/monitoring tests/unit/pipelines/test_drift_pipeline.py
+
+verify-t22-stack: ## Verify the drift pipeline with the real Postgres and MLflow (needs make up)
+	uv run pytest -q -m integration tests/integration/test_drift_pipeline.py

@@ -334,3 +334,26 @@ Three scorers sustained 422 events per second, 2.65 times the 159 of one. Two th
 
 An earlier steady run on the same day is not in the table. Another program used about 30 of the 32
 threads, and the scorer handled only about 45 events per second.
+
+## Drift detection
+
+Measured on 2026-12-24 on the same machine, on Windows: the stored decisions of model version 1 for
+the whole `replay` split, in 7-day windows from 2020-07-01, against its `sparkov` training data and
+holdout scores.
+
+| Weeks starting | Decisions per week | `drift_share` | `score_psi` | Drifted by the thresholds |
+| --- | --- | --- | --- | --- |
+| 2020-07-01, cards without history | 20,050 | 0.33 | 0.097 | No |
+| 2020-07-08 to 2020-08-26 | 19,473 to 19,926 | 0.07 to 0.13 | 0.003 to 0.006 | No |
+| 2020-09-02 to 2020-11-18 | 15,658 to 16,303 | 0.20 to 0.33 | 0.003 to 0.008 | No |
+| 2020-11-25 | 22,199 | 0.40 | 0.011 | No, exactly at the threshold |
+| 2020-12-02 to 2020-12-23 | 31,517 to 31,921 | 0.53 to 0.60 | 0.068 to 0.158 | Yes |
+
+The December weeks have twice as many transactions as those in autumn. So the counts and sums per
+card move most (`cnt_7d` up to 1.25), while `amt` itself stays at its usual distribution.
+
+As a check, the amounts of the week from 2020-08-12 were tripled in the transactions, and all
+features and scores were computed again, with one week of card history. `drift_share` rose from 0.13
+to 0.60 and `score_psi` from 0.005 to 1.59.
+
+Comparing one window takes about 1 s. The reference adds 2.7 MB to each model version.
