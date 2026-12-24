@@ -9,12 +9,22 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --only-group api --no-cache
 
 FROM python:3.12.16-slim-trixie
-RUN useradd --uid 10001 --create-home api
+# LightGBM needs the OpenMP runtime. Debian keeps only the newest build of a package, so a pinned
+# version would soon break this image.
+# hadolint ignore=DL3008
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 10001 --create-home api
 COPY --from=build /opt/api /opt/api
 WORKDIR /app
+COPY config ./config
 COPY src ./src
-ENV PATH=/opt/api/bin:$PATH PYTHONPATH=/app/src PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# One thread per prediction: more only add waiting when a model scores a single row.
+ENV PATH=/opt/api/bin:$PATH PYTHONPATH=/app/src PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    OMP_NUM_THREADS=1
 USER 10001
 EXPOSE 8000
+# The connection settings are set where the container runs.
 CMD ["uvicorn", "--factory", "fraudstream.serving.api.app:create_app", \
      "--host", "0.0.0.0", "--port", "8000"]

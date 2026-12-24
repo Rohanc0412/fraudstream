@@ -10,6 +10,7 @@ Usage: uv run python -m fraudstream.streaming.transaction_replayer [--speed N|ma
 """
 
 import argparse
+import hashlib
 import math
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -112,6 +113,26 @@ def write_labels(
     with connection.transaction(), connection.cursor() as cursor:
         cursor.executemany(INSERT_LABEL, rows)
         return cursor.rowcount
+
+
+def assign_new_ids(transactions: pd.DataFrame, token: str) -> pd.DataFrame:
+    """Copy transactions under IDs of their own, so that consumers do not take them for repeats.
+
+    Args:
+        transactions: Rows with trans_num and card_id; not modified.
+        token: Text that no other run uses; at most 50 letters, digits, ``-`` or ``_``.
+
+    Returns:
+        The rows with trans_num ``<token>-<row number>``, and one new card for each card.
+    """
+    new_cards = {
+        card_id: hashlib.sha256((token + card_id).encode()).hexdigest()
+        for card_id in transactions["card_id"].unique()
+    }
+    return transactions.assign(
+        trans_num=[f"{token}-{number}" for number in range(len(transactions))],
+        card_id=transactions["card_id"].map(new_cards),
+    )
 
 
 def build_events(transactions: pd.DataFrame) -> Iterator[TransactionEvent]:

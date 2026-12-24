@@ -92,9 +92,17 @@ Purpose: map each concept to the file and function that implements it.
 | Order of deployment | `deploy/k8s/base/kustomization.yaml` | Label `fraudstream/step` | Selector per step |
 | Pod security | `deploy/k8s/base/restricted-pods.yaml` | JSON patch | One patch for every workload |
 | Autoscaling | `deploy/k8s/base/scorer.yaml` | `HorizontalPodAutoscaler` | 70% CPU, at most one pod per partition |
-| Scraping a changing number of pods | `deploy/k8s/base/prometheus.yml` | `dns_sd_configs` | Service without a cluster IP |
+| Scraping a changing number of scorers | `observability/prometheus/prometheus.yml`, `deploy/k8s/base/prometheus.yml` | `dns_sd_configs` | One DNS address per container or pod |
 | Deployment test | `tests/e2e/test_kind_cluster.py` | `test_replayed_day_*` | Replay Job, then counts rows in Postgres |
-| API application | `serving/api/app.py` | `create_app` | FastAPI; health check only |
+| API application | `serving/api/app.py` | `create_app` | FastAPI; loads the models at startup |
+| Scoring over HTTP | `serving/api/scoring_routes.py` | `answer_score` | Reads the card state, stores nothing |
+| One scoring path for stream and API | `serving/model_router.py` | `score_transaction` | Features, model choice, score, decision |
+| Load test of the stream | `scripts/run_load_test.py` | `limit_backlog` | Pauses the replay at a fixed lag |
+| Latency at a steady load | `scripts/run_load_test.py` | `pace_events` | One due time per event |
+| Several scorers in one group | `scripts/scorer_group.py` | `scaled_scorers` | `docker compose up --scale`, then back to one |
+| Load test results | `scripts/prometheus_queries.py` | `measure` | The dashboard's queries over the whole run |
+| Repeatable replays | `streaming/transaction_replayer.py` | `assign_new_ids` | New transaction and card IDs per run |
+| Load test of the API | `load_tests/score_endpoint.js` | `scoreTransaction` | k6 with a ramping arrival rate |
 | MLflow server image | `deploy/docker/mlflow.Dockerfile` | `build` stage | Installs from `uv.lock` |
 | Stack health check | `scripts/verify/stack_health.py` | `main` | Probes every service in parallel |
 | Commit message rules | `scripts/verify/check_commit_message.py` | `find_problems` | Commit-msg hook and CI |

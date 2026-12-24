@@ -24,6 +24,10 @@ class ModelRegistryError(FraudStreamError):
     """Raised when the registry lacks a model version, alias or tag that a stage needs."""
 
 
+class LoadTestError(FraudStreamError):
+    """Raised when a load test cannot start, or the system does not recover from it in time."""
+
+
 class EventDeliveryError(FraudStreamError):
     """Raised when Kafka does not accept a message."""
 

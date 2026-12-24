@@ -25,8 +25,12 @@ MODEL_REFRESH = "model_refresh"
 EVENT_TO_DECISION_SECONDS = Histogram(
     "event_to_decision_seconds",
     "Wall-clock time from sending a transaction until its decision is stored and published.",
-    # Above 1 s for replays at full speed, where most of the time is spent in the queue.
-    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30),
+    # Percentiles are interpolated within a bucket, so the buckets are finer where the load test has
+    # them: 10 to 100 ms at a steady load, 5 to 20 s with a full queue.
+    buckets=(
+        *(0.005, 0.01, 0.015, 0.02, 0.025, 0.03, 0.04, 0.05, 0.075, 0.1, 0.25, 0.5, 1),
+        *(2.5, 5, 7.5, 10, 12.5, 15, 20, 30),
+    ),
 )
 FRAUD_SCORE = Histogram(
     "fraud_score",

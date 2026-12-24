@@ -85,8 +85,8 @@ def test_latency_buckets_run_from_5_ms_to_30_s() -> None:
         if sample.name.endswith("_bucket")
     ]
 
-    up_to_1_s = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1]
-    assert buckets == [*up_to_1_s, 2.5, 5, 10, 30, float("inf")]
+    up_to_100_ms = [0.005, 0.01, 0.015, 0.02, 0.025, 0.03, 0.04, 0.05, 0.075, 0.1]
+    assert buckets == [*up_to_100_ms, 0.25, 0.5, 1, 2.5, 5, 7.5, 10, 12.5, 15, 20, 30, float("inf")]
 
 
 @pytest.mark.unit

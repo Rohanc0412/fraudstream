@@ -1,5 +1,5 @@
 # Prometheus scrape configuration for Kubernetes. It has the jobs of observability/prometheus/
-# prometheus.yml, but finds the pods of the scorer by DNS, because their number changes.
+# prometheus.yml with the service names of the cluster.
 global:
   scrape_interval: 15s
 

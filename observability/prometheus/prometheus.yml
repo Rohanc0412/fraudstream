@@ -12,7 +12,10 @@ scrape_configs:
     static_configs:
       - targets: [redpanda:9644]
 
-  # Down until `make scorer`.
+  # No target until `make scorer`. One address per container, because a load test runs several.
   - job_name: scorer
-    static_configs:
-      - targets: [scorer:8000]
+    dns_sd_configs:
+      - names: [scorer]
+        type: A
+        port: 8000
+        refresh_interval: 5s

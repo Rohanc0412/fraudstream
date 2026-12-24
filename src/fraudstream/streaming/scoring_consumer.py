@@ -16,7 +16,6 @@ import signal
 from collections.abc import Sequence
 from threading import Event, Thread
 
-import pandas as pd
 import psycopg
 from confluent_kafka import Consumer, KafkaError, KafkaException, Message, Producer
 from psycopg.rows import dict_row
@@ -28,9 +27,9 @@ from fraudstream.clients.kafka import create_kafka_consumer, create_kafka_produc
 from fraudstream.clients.mlflow import select_server
 from fraudstream.clients.postgres import create_postgres_connection
 from fraudstream.clients.redis import create_redis_client
-from fraudstream.data.event_models import DecisionEvent, ModelRole, TransactionEvent
+from fraudstream.data.event_models import DecisionEvent, TransactionEvent
 from fraudstream.exceptions import EventDeliveryError, MessageTooLargeError
-from fraudstream.features.feature_engineering import compute_features, update_state
+from fraudstream.features.feature_engineering import update_state
 from fraudstream.features.state_store import RedisStore
 from fraudstream.logging_config import get_logger
 from fraudstream.monitoring.metrics import (
@@ -44,12 +43,12 @@ from fraudstream.monitoring.metrics import (
     serve_scorer_metrics,
 )
 from fraudstream.registry.model_aliases import CHALLENGER
-from fraudstream.registry.model_loader import LiveModelWatcher, LoadedModel, score
+from fraudstream.registry.model_loader import LiveModelWatcher, LoadedModel
 from fraudstream.serving.model_router import (
     RolloutControlsCache,
-    decide,
     load_refresh_events,
-    pick_model,
+    make_decision,
+    score_transaction,
 )
 from fraudstream.settings import Settings
 from fraudstream.sim_clock import SimClock, sim_clock
@@ -192,35 +191,6 @@ def describe_problems(error: ValidationError) -> str:
     return "; ".join(problems)[:MAX_REASON_LENGTH]
 
 
-def make_decision(
-    event: TransactionEvent,
-    features: dict[str, float | str],
-    role: ModelRole,
-    model: LoadedModel,
-) -> DecisionEvent:
-    """Score a transaction with one model and apply the thresholds of that model.
-
-    Args:
-        event: Transaction to score.
-        features: Output of compute_features for it.
-        role: Alias through which the model is live.
-        model: Model to score with.
-
-    Returns:
-        The decision, not stored yet.
-    """
-    fraud_score = float(score(model.booster, pd.DataFrame([features]))[0])
-    return DecisionEvent(
-        trans_num=event.trans_num,
-        ts=event.ts,
-        features=features,
-        score=fraud_score,
-        decision=decide(fraud_score, model),
-        model_version=model.version,
-        model_role=role,
-    )
-
-
 class ScoringConsumer:
     """Processes the messages of one Kafka consumer, one at a time."""
 
@@ -296,13 +266,10 @@ class ScoringConsumer:
         self._consumer.commit(message=message, asynchronous=False)
 
     def _score_event(self, event: TransactionEvent, sent_at: str | bytes | None) -> None:
-        txn = event.model_dump()
         state = self._store.get(event.card_id)
-        features = compute_features(txn, state)
         # Each read once, because both can change while the event is processed.
         models, controls = self._watcher.models, self._controls.get_for_next_event()
-        role, model = pick_model(event.trans_num, models, controls.canary_pct)
-        made = make_decision(event, features, role, model)
+        made = score_transaction(event, state, models, controls.canary_pct)
         decision = write_decision(self._connection, made)
         publish(
             self._producer,
@@ -314,15 +281,15 @@ class ScoringConsumer:
         FRAUD_SCORE.labels(decision.model_role).observe(decision.score)
         observe_decision_latency(sent_at)
         if controls.is_shadow_on and models.challenger is not None:
-            self._score_in_shadow(event, features, models.challenger, made)
+            self._score_in_shadow(event, models.challenger, made)
         # After the decision: a crash before this line leaves the state as it was for the retry.
-        self._store.put_processed(event.card_id, update_state(txn, state), event.trans_num)
+        new_state = update_state(event.model_dump(), state)
+        self._store.put_processed(event.card_id, new_state, event.trans_num)
         self._clock.advance(event.ts)
 
     def _score_in_shadow(
         self,
         event: TransactionEvent,
-        features: dict[str, float | str],
         challenger: LoadedModel,
         made: DecisionEvent,
     ) -> None:
@@ -330,7 +297,7 @@ class ScoringConsumer:
             shadow = made
         else:
             try:
-                shadow = make_decision(event, features, CHALLENGER, challenger)
+                shadow = make_decision(event, made.features, CHALLENGER, challenger)
             except Exception:  # A broken challenger must not stop the champion from scoring.
                 SCORING_ERRORS.labels(SHADOW_SCORING).inc()
                 self._logger.exception(

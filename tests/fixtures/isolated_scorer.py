@@ -4,7 +4,6 @@ Each scorer has its own topics, consumer group, database schema, cards and model
 files of tests/integration and tests/parity make the fixtures here available to their tests.
 """
 
-import hashlib
 import os
 import subprocess
 import time
@@ -35,7 +34,7 @@ from fraudstream.registry.model_aliases import ModelAliases
 from fraudstream.settings import Settings
 from fraudstream.streaming.scoring_consumer import GROUP_ID
 from fraudstream.streaming.topics import TOPICS, TRANSACTIONS, Topic, create_topics
-from fraudstream.streaming.transaction_replayer import build_events, publish_events
+from fraudstream.streaming.transaction_replayer import assign_new_ids, build_events, publish_events
 from fraudstream.training.train_baseline import fit_model
 
 REDIS_TEST_DATABASE = 15
@@ -176,11 +175,7 @@ def model_name(
 @pytest.fixture
 def transactions(clean: pd.DataFrame) -> pd.DataFrame:
     """The fixture's rows with cards and transaction numbers that no other test has."""
-    token = uuid4().hex
-    return clean.assign(
-        trans_num=[f"{token}-{number}" for number in range(len(clean))],
-        card_id=[hashlib.sha256((token + card).encode()).hexdigest() for card in clean["card_id"]],
-    )
+    return assign_new_ids(clean, uuid4().hex)
 
 
 @contextmanager

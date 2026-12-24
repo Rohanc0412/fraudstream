@@ -278,3 +278,59 @@ To see the autoscaler work, the 10 days of the fixture's `replay` split were sen
 
 All 3,271 transactions got exactly one decision. The new pods were ready only when almost everything
 was scored, so this run does not show how much faster four pods are.
+
+## Scoring over HTTP
+
+Measured on 2026-12-24 on the same machine with `load_tests/score_endpoint.js`: one API container with
+one process, `fraud-scorer` version 1, cards without stored history. Single runs of 20 s, of which the
+first 5 s raise the rate.
+
+| Target rate | Requests answered | p99 latency | Requests not sent in time |
+| --- | --- | --- | --- |
+| 100 per second | 88 per second on average, with the ramp | 7 ms | 0 |
+| 200 per second | 166 per second | 801 ms | 99 |
+| 400 per second | 167 per second | 1.35 s | 3,530 |
+
+One process therefore answers about 165 requests per second. No request failed.
+
+## Load test
+
+`make load-test MODE=<mode>` appends a row here. The modes answer different questions:
+
+- `capacity`: how many events per second does one scorer sustain? The replay keeps 1,000 events
+  waiting, so the scorer is never idle.
+- `steady`: how long does a decision take at normal load? Events arrive evenly at 100 per second,
+  about 65% of the capacity.
+- `scale-out`: how many events per second do three scorers sustain? It is the capacity run with three
+  containers in one consumer group, which share the six partitions.
+
+**The p99 of a capacity run includes the wait in the queue.** Latency runs from sending an event to
+its stored and published decision. With 1,000 events ahead of it and 159 scored per second, an event
+waits about 1,000 / 159 = 6.3 s before its own turn, which takes about 6 ms. The measured median is
+6.25 s. The number therefore follows from the queue limit: half the limit would halve it. The p99 of
+the scale-out run includes the same wait. Only the steady run shows the latency at normal load.
+
+Percentiles are interpolated within a histogram bucket: 5 to 25 ms wide between 10 and 100 ms, and
+2.5 s wide between 5 and 15 s. The sender's clock (Windows) and the scorer's (Docker's virtual
+machine) differed by up to 1 ms. Peak lag is the highest value at a scrape, every 15 s, so a shorter
+peak can be missed. Recovery is the time from the end of the replay until the lag is below 100.
+
+| Date | Mode | Scorers | Load | Data | Duration | Model version | Events/s | p50 latency | p99 latency | Peak lag | Recovery | Machine |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-24 | capacity | 1 | 1000 waiting | `sparkov`, `replay` | 600 s | 1 | 159 | 6.25 s | 7.50 s | 998 | 5.4 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
+| 2026-12-24 | steady | 1 | 100 per second | `sparkov`, `replay` | 600 s | 1 | 100 | 18 ms | 43 ms | 2 | 0.0 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
+| 2026-12-24 | scale-out | 3 | 1000 waiting | `sparkov`, `replay` | 600 s | 1 | 422 | 392 ms | 7.42 s | 994 | 5.4 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
+
+At the steady load, the median is 18 ms and the p99 is 43 ms. No scrape saw more than 2 waiting
+events, so almost no time is spent in the queue. The p99 of single minutes was between 30 and 49 ms.
+
+Three scorers sustained 422 events per second, 2.65 times the 159 of one. Two things keep it below 3:
+
+- Each scorer is a little slower: the busiest one made 147 decisions per second. All three share one
+  Redis, Postgres and Redpanda on the same machine.
+- The cards are not spread evenly. The scorer with partitions 0 and 1 got 35% of the events, and on
+  average about 860 of the 1,000 waiting events were its own. The other two kept up with their share
+  (136 and 137 per second). Hence the median of 392 ms next to a p99 of 7.42 s.
+
+An earlier steady run on the same day is not in the table. Another program used about 30 of the 32
+threads, and the scorer handled only about 45 events per second.
