@@ -8,6 +8,7 @@ import pytest
 from fraudstream.exceptions import ConfigurationError, DataValidationError
 from fraudstream.training.thresholds import (
     ThresholdConfig,
+    capture_rate,
     choose_thresholds,
     false_decline_rate,
     load_threshold_config,
@@ -51,6 +52,12 @@ def test_total_cost_matches_rows_by_position_not_index() -> None:
 def test_false_decline_rate_counts_legitimate_rows_at_or_above_threshold() -> None:
     # Four legitimate rows; 0.39 and 0.70 reach the threshold.
     assert false_decline_rate(LABELS, SCORES, 0.39) == 2 / 4
+
+
+@pytest.mark.unit
+def test_capture_rate_counts_fraud_at_or_above_review_threshold() -> None:
+    # Three frauds; 0.40 and 0.90 reach the threshold.
+    assert capture_rate(LABELS, SCORES, 0.40) == 2 / 3
 
 
 @pytest.mark.unit

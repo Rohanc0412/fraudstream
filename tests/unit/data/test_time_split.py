@@ -6,7 +6,13 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from fraudstream.data.time_split import SPLIT_NAMES, load_split_starts, split_by_time
+from fraudstream.data.time_split import (
+    SPLIT_NAMES,
+    RecentWindow,
+    load_split_starts,
+    split_by_time,
+    split_recent,
+)
 from fraudstream.exceptions import ConfigurationError, DataValidationError
 
 
@@ -83,6 +89,34 @@ def test_split_by_time_unusable_times_raises_with_count(clean: pd.DataFrame) -> 
 def test_split_by_time_profile_for_other_data_raises(clean: pd.DataFrame) -> None:
     with pytest.raises(DataValidationError, match="empty: val, holdout, replay"):
         split_by_time(clean, "sparkov")
+
+
+@pytest.mark.unit
+def test_split_recent_ends_at_given_time_and_starts_months_before() -> None:
+    events = create_events(
+        "2020-05-09T23:59:59",
+        "2020-05-10T00:00:00",
+        "2020-07-26T23:59:59",
+        "2020-07-27T00:00:00",
+        "2020-08-05T00:00:00",
+        "2020-08-10T00:00:00",
+        "2020-08-10T00:00:01",
+    )
+    end = pd.Timestamp("2020-08-10", tz="UTC").to_pydatetime()
+
+    splits = split_recent(events, end, RecentWindow(window_months=3, val_days=9, holdout_days=5))
+
+    rows = {name: list(split.index) for name, split in splits.items()}
+    assert rows == {"train": [1, 2], "val": [3], "holdout": [4, 5]}
+
+
+@pytest.mark.unit
+def test_split_recent_without_older_rows_raises() -> None:
+    events = create_events("2020-08-09T00:00:00")
+    end = pd.Timestamp("2020-08-10", tz="UTC").to_pydatetime()
+
+    with pytest.raises(DataValidationError, match="empty: train, val"):
+        split_recent(events, end, RecentWindow(3, 9, 5))
 
 
 @pytest.mark.unit

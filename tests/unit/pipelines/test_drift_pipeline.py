@@ -147,6 +147,7 @@ def test_drift_pipeline_exports_drift_of_window(
     assert read_gauge("feature_drift", feature="hour") < CONFIG.feature_threshold
     assert read_gauge("drift_share") >= 1 / len(FEATURE_NAMES)
     assert read_gauge("score_psi") < 0.1
+    assert read_gauge("drift_measured_at_seconds") == (START + WINDOW).timestamp()
 
 
 def test_drift_pipeline_scores_of_other_version_give_no_score_psi(

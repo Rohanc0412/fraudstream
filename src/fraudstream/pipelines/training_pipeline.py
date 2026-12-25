@@ -4,7 +4,8 @@ Runs after ingestion: validate, build_features, tune, train_final, evaluate, sav
 choose_thresholds, register, gate_and_promote. It upholds two design rules: splits are by time, so
 tuning and thresholds use val while the reported metrics and the gate use holdout; and thresholds
 are tags of the model version. A new version becomes champion only if it passes the gate or is the
-first one.
+first one. With an event time as ``now``, the flow retrains on the latest labelled months instead of
+the fixed splits; the retrain trigger starts it that way.
 
 Usage: uv run python -m fraudstream.pipelines.training_pipeline [--input PATH] [--features-dir PATH]
 [--profile NAME] [--trials N] [--offline]
@@ -12,6 +13,7 @@ Usage: uv run python -m fraudstream.pipelines.training_pipeline [--input PATH] [
 
 from collections.abc import Sequence
 from contextlib import AbstractContextManager, nullcontext
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -32,9 +34,10 @@ from prefect.settings import (
 )
 
 from fraudstream.clients.mlflow import create_selected_store_client
+from fraudstream.clients.postgres import create_postgres_connection
 from fraudstream.data.ingest import DEFAULT_OUTPUT_PATH as DEFAULT_INPUT_PATH
 from fraudstream.data.schemas import validate
-from fraudstream.data.time_split import DEFAULT_PROFILE, split_by_time
+from fraudstream.data.time_split import DEFAULT_PROFILE, RecentWindow, split_by_time, split_recent
 from fraudstream.exceptions import DataValidationError
 from fraudstream.features.batch_feature_builder import DEFAULT_OUTPUT_DIR, build_features
 from fraudstream.features.feature_engineering import select_model_inputs
@@ -47,12 +50,15 @@ from fraudstream.monitoring.drift_detector import (
 )
 from fraudstream.registry.model_aliases import CHAMPION, ModelAliases
 from fraudstream.registry.model_loader import (
+    CAPTURE_RATE_TAG,
     DECLINE_THRESHOLD_TAG,
     REVIEW_THRESHOLD_TAG,
     load_alias,
     load_version,
     score,
 )
+from fraudstream.settings import Settings
+from fraudstream.streaming.transaction_replayer import load_label_delay
 from fraudstream.training.evaluation import SLICES_FILE_NAME, evaluate
 from fraudstream.training.hyperparameter_tuning import (
     TuningConfig,
@@ -61,8 +67,10 @@ from fraudstream.training.hyperparameter_tuning import (
     tune,
 )
 from fraudstream.training.promotion_gate import gate, load_gate_config
+from fraudstream.training.recent_training_data import collect_labelled_rows, load_recent_window
 from fraudstream.training.thresholds import (
     Thresholds,
+    capture_rate,
     choose_thresholds,
     false_decline_rate,
     load_threshold_config,
@@ -76,6 +84,8 @@ from fraudstream.training.train_baseline import (
 )
 
 RUN_NAME = "training-pipeline"
+# Logged instead of the name of a profile when the splits depend on the time of the trigger.
+RECENT_SPLITS = "recent"
 
 
 # NO_CACHE on every task: Prefect would otherwise hash whole tables, and the feature table has its
@@ -108,6 +118,29 @@ def build_feature_table(input_path: Path, features_dir: Path, profile: str) -> P
         Path of the feature table.
     """
     return build_features(input_path, features_dir, profile)
+
+
+@task(name="split_recent_rows", cache_policy=NO_CACHE)
+def split_recent_rows(
+    history: pd.DataFrame, now: datetime, window: RecentWindow
+) -> dict[str, pd.DataFrame]:
+    """Take the latest months whose labels are known, from the live stream where it has been.
+
+    Args:
+        history: Feature table of the ingested transactions.
+        now: Event time of the retraining.
+        window: How much data to use.
+
+    Returns:
+        The splits train, val and holdout.
+
+    Raises:
+        DataValidationError: If a split would be empty.
+    """
+    delay = load_label_delay()
+    with create_postgres_connection(Settings()) as connection:
+        rows = collect_labelled_rows(connection, history, now, delay)
+    return split_recent(rows, now - delay, window)
 
 
 @task(name="tune", cache_policy=NO_CACHE)
@@ -271,6 +304,8 @@ def training_pipeline(
     profile: str = DEFAULT_PROFILE,
     n_trials: int | None = None,
     is_offline: bool = False,
+    model_name: str | None = None,
+    now: datetime | None = None,
 ) -> str:
     """Produce one registered model version and promote it if it beats the champion.
 
@@ -280,11 +315,16 @@ def training_pipeline(
         profile: Name of a set of boundaries in config/split.yaml.
         n_trials: Number of tuning trials; None uses config/model.yaml.
         is_offline: Log to a local MLflow store instead of the configured server.
+        model_name: Registered model that gets the version; None uses the one in config/model.yaml.
+        now: Event time of a retraining, which uses the latest labelled months until then; None
+            uses the splits of the profile.
 
     Returns:
-        Number of the new version of the model named in config/model.yaml.
+        Number of the new version.
     """
     model_config = load_model_config()
+    model_name = model_name or model_config.registered_model_name
+    recent_window = load_recent_window()
     tuning_config = load_tuning_config(n_trials)
     drift_config = load_drift_config()
     load_gate_config()  # Invalid limits must also fail before the training.
@@ -293,11 +333,17 @@ def training_pipeline(
 
     validate_input(input_path, profile)
     table_path = build_feature_table(input_path, features_dir, profile)
-    splits = split_by_time(pd.read_parquet(table_path), profile)
+    table = pd.read_parquet(table_path)
+    if now is None:
+        splits = split_by_time(table, profile)
+        split_params = {"split_profile": profile}
+    else:
+        splits = split_recent_rows(table, now, recent_window)
+        split_params = {"split_profile": RECENT_SPLITS, "retrained_at": now.isoformat()}
     train, val, holdout = splits["train"], splits["val"], splits["holdout"]
 
     with mlflow.start_run(experiment_id=experiment_id, run_name=RUN_NAME):
-        mlflow.log_params({"split_profile": profile, "feature_table": table_path.stem})
+        mlflow.log_params({**split_params, "feature_table": table_path.stem})
         tuning = tune_hyperparameters(train, val, tuning_config, experiment_id)
         model = train_final(train, tuning.params)
 
@@ -310,6 +356,9 @@ def training_pipeline(
         metrics["false_decline_rate"] = false_decline_rate(
             holdout["is_fraud"], holdout_scores, thresholds.decline_threshold
         )
+        metrics[CAPTURE_RATE_TAG] = capture_rate(
+            holdout["is_fraud"], holdout_scores, thresholds.review_threshold
+        )
         mlflow.log_metrics({f"holdout_{name}": value for name, value in metrics.items()})
 
         tags = {
@@ -317,18 +366,12 @@ def training_pipeline(
             REVIEW_THRESHOLD_TAG: thresholds.review_threshold,
             **metrics,
         }
-        version = register(
-            model,
-            model_config.registered_model_name,
-            {name: str(value) for name, value in tags.items()},
-        )
+        version = register(model, model_name, {name: str(value) for name, value in tags.items()})
         get_logger("training_pipeline").info(
-            "registered model", extra={"model_version": version, "split_profile": profile, **tags}
+            "registered model", extra={"model_version": version, **split_params, **tags}
         )
 
-        gate_and_promote(
-            create_selected_store_client(), model_config.registered_model_name, version, holdout
-        )
+        gate_and_promote(create_selected_store_client(), model_name, version, holdout)
     return version
 
 

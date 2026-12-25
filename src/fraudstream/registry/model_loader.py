@@ -23,6 +23,8 @@ from fraudstream.registry.model_aliases import CHALLENGER, CHAMPION, ModelAliase
 
 DECLINE_THRESHOLD_TAG = "decline_threshold"
 REVIEW_THRESHOLD_TAG = "review_threshold"
+# Share of the holdout fraud that the version catches, for comparison with the live capture rate.
+CAPTURE_RATE_TAG = "capture_rate"
 
 
 class LoadedModel(NamedTuple):

@@ -45,6 +45,8 @@ def test_label_pipeline_exports_metrics_of_window_until_now(
     }
     names = ("live_pr_auc", "capture_rate", "fraud_dollars_caught", "labels_released")
     assert [LABEL_REGISTRY.get_sample_value(name) for name in names] == [1.0, 0.5, 70.0, 12.0]
+    assert LABEL_REGISTRY.get_sample_value("fraud_in_window") == 2
+    assert LABEL_REGISTRY.get_sample_value("live_measured_at_seconds") == NOW.timestamp()
 
 
 def test_main_starts_exporter_and_runs_at_end_of_every_day(monkeypatch: pytest.MonkeyPatch) -> None:

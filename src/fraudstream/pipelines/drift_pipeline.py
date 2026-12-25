@@ -136,13 +136,14 @@ def detect(
 
 
 @task(name="export", cache_policy=NO_CACHE)
-def export(result: DriftResult) -> None:
+def export(result: DriftResult, window_end: datetime) -> None:
     """Show the result to Prometheus until the next window.
 
     Args:
         result: Drift of the latest window.
+        window_end: Event time right after that window.
     """
-    export_drift(result.drift_share, result.score_psi, result.feature_drift)
+    export_drift(result.drift_share, result.score_psi, result.feature_drift, window_end)
 
 
 @flow(name="drift-pipeline")
@@ -171,7 +172,7 @@ def drift_pipeline(
     with create_postgres_connection(settings) as connection:
         window = load_window(connection, window_start, window_end, version)
     result = detect(reference, window, config.min_window_rows, config.feature_threshold)
-    export(result)
+    export(result, window_end)
 
     has_drifted = (
         result.drift_share is not None and result.drift_share > config.share_alert_threshold

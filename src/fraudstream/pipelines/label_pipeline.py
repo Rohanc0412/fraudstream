@@ -76,18 +76,24 @@ def measure(joined: pd.DataFrame) -> LivePerformance:
 
 
 @task(name="export", cache_policy=NO_CACHE)
-def export(performance: LivePerformance, released_count: int) -> None:
+def export(
+    performance: LivePerformance, released_count: int, fraud_count: int, now: datetime
+) -> None:
     """Show the result to Prometheus until the next simulated day.
 
     Args:
         performance: Metrics of the latest window.
         released_count: Number of labels released so far.
+        fraud_count: Number of frauds in the latest window.
+        now: Event time at the end of the window.
     """
     export_live_performance(
         performance.live_pr_auc,
         performance.capture_rate,
         performance.fraud_dollars_caught,
         released_count,
+        fraud_count,
+        now,
     )
 
 
@@ -104,7 +110,8 @@ def label_pipeline(now: datetime) -> None:
         released_count = release_labels(connection, now)
         joined = join_decisions(connection, now, window)
     performance = measure(joined)
-    export(performance, released_count)
+    fraud_count = int(joined["is_fraud"].sum())
+    export(performance, released_count, fraud_count, now)
 
     get_logger("label_pipeline").info(
         "measured live performance",
@@ -112,7 +119,7 @@ def label_pipeline(now: datetime) -> None:
             "now": now.isoformat(),
             "labels_released": released_count,
             "labels_in_window": len(joined),
-            "fraud_in_window": int(joined["is_fraud"].sum()),
+            "fraud_in_window": fraud_count,
             "labels_without_decision": int(joined["decision"].isna().sum()),
             **performance._asdict(),
         },

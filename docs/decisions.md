@@ -1448,3 +1448,65 @@ no sudden change of fraud. The scoring consumer must not know that drift is simu
 - Broken messages have a label but no decision, so fraud among them counts as missed.
 - The random choices of `malformed` follow the order of sending, so a replay in several parts breaks
   other messages than one in a single run. The share is the same.
+
+## ADR-0046: Retrain on the first of three signals
+
+### Context
+
+The system measures drift every week and the live capture rate every day, but nothing acted on them.
+The two measurements miss different things. With about 0.4% fraud, a new fraud tactic changes too few
+rows to move the distribution of any feature, while the seasonal rush in December moves many features
+and leaves the capture rate where it was.
+
+### Decision
+
+- One signal is enough: `drift_share` above 0.4, `score_psi` above 0.2, or `capture_rate` more than
+  20% below the champion's. With `tactic_shift`, the label-based signal is expected to catch the
+  change and the drift signals are not. The measurement confirms it: on the day of the trigger,
+  `drift_share` was 0.07 ([results](results.md#retrain-trigger)).
+- The baseline is the capture rate on `holdout` at the version's own review threshold. The training
+  pipeline stores it as the tag `capture_rate`, so a new champion brings its own.
+- `make retrain-trigger` is a process of its own that reads the gauges on ports 8003 and 8004. The
+  pipelines stay the only place where the values are computed. They now also export the event time of
+  their values, because the time of reading says nothing during a replay.
+- `capture_rate` is compared only from 50 frauds on, as drift is only compared from 1,000 decisions
+  on. On the first day with labels there were 3 frauds, and one missed fraud would have fired.
+- The cooldown is 30 simulated days, the delay of the labels. Before that, no label exists for any
+  decision of a new model, so a second trigger could not tell whether the first one helped.
+- The training runs the pipeline of ADR-0027 on the last 12 months of labelled data. Days that the
+  scorer has seen come from `decisions` and `labels`, because an injected change is not in the
+  ingested file. `val` and `holdout` are 14 days each, instead of 3 months, so that recent fraud
+  reaches `train` sooner.
+
+### Alternatives considered
+
+- Calling the trigger inside both pipelines: no value can be missed, but a training would stop the
+  measurements for minutes, and two processes would share one cooldown.
+- Asking Prometheus for the values: keeps a history, but adds up to 15 s of delay, and on Linux it
+  cannot reach the pipelines on the host.
+- All three signals together, or two of them: fewer triggers in December, but `tactic_shift` moves
+  only one and would never fire.
+- A higher drift threshold for December: no seasonal trigger, but real drift of the same size would
+  be missed. A training on data that includes the season does no harm, because the gate decides.
+- Triggering on `live_pr_auc`: reacts to the same labels, but does not say how much fraud gets
+  through.
+
+### Consequences
+
+- A new tactic is noticed only after the label delay: 34 days after its start in the measured run.
+- At that moment only the first days of the new tactic have labels, and all of them are in
+  `holdout`. The first retraining cannot learn the tactic; a later one can, after the cooldown.
+- The promotion gate allows no rise of the false decline rate. In the measured run it therefore
+  rejected a retrained model that caught 76% of the new fraud instead of 10%. The rule of ADR-0028 has
+  to change before the system can recover from such a tactic by itself.
+- After a successful promotion, `capture_rate` stays low until the labels of the old decisions have
+  left its 30-day window. This can take 60 days, so one unnecessary trigger is possible.
+- A new champion brings its own baseline. One that is promoted while it still misses a new tactic has
+  a low one, and the capture signal is then less sensitive.
+- December fires on `drift_share` every year. This is reported apart from false triggers.
+- `holdout` has fewer than 30 frauds in most categories, so the slice check of the gate is noisier
+  than for `make train`.
+- A version that passes the gate becomes champion at once, as with `make train`. There is no shadow
+  or canary phase yet.
+- A replay with more than one simulated day per second can hide a value from the trigger. The next
+  day's value follows, so a trigger comes late rather than never.
