@@ -14,11 +14,11 @@ KAGGLE := uv run kaggle
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
 	lint-workflows lint-dockerfiles scan-secrets audit-packages \
-	train train-smoke train-fixture topics migrate scorer api drift labels load-test load-test-api fixture-table kind-up kind-down \
+	train train-smoke train-fixture topics migrate scorer api drift labels retrain-trigger load-test load-test-api fixture-table kind-up kind-down \
 	verify verify-stack verify-compose verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
-	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack
+	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -105,6 +105,11 @@ drift: ## Check each week of decisions for drift until stopped (needs make up, m
 labels: ## Measure the live model every simulated day until stopped (needs make up and migrate)
 	uv run python -m fraudstream.pipelines.label_pipeline
 
+# MLflow prints an emoji, as in the training targets below.
+retrain-trigger: export PYTHONUTF8 := 1
+retrain-trigger: ## Retrain when the live system has drifted, until stopped (needs make drift and make labels)
+	uv run python -m fraudstream.monitoring.retrain_trigger
+
 MODE := capacity
 load-test: ## Load the scorer for 10 minutes; MODE=capacity, steady or scale-out (needs make scorer)
 	uv run python -m scripts.run_load_test --mode $(MODE)
@@ -158,11 +163,11 @@ train-smoke train-fixture: fixture-table
 	uv run python -m fraudstream.pipelines.training_pipeline --input $(SMOKE_INPUT) --profile fixture \
 		--trials 3 $(OFFLINE)
 
-verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 ## Run every check that needs no running services
+verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 verify-t25 ## Run every check that needs no running services
 
 verify-stack: verify-compose verify-t19 ## Run every check that needs running services
 
-verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
+verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -277,3 +282,10 @@ verify-t24: ## Verify the drift injectors on the test fixture
 
 verify-t24-stack: ## Verify replays with drift and their labels on the real Kafka and Postgres (needs make up)
 	uv run pytest -q -m integration tests/integration/test_transaction_replayer.py
+
+verify-t25: ## Verify the signals and the cooldown of the retrain trigger, and the data of a retraining
+	uv run pytest -q tests/unit/monitoring/test_retrain_trigger.py \
+		tests/unit/training/test_recent_training_data.py tests/unit/data/test_time_split.py
+
+verify-t25-stack: ## Verify the trigger on 4 clean weeks and on tactic_shift with a retraining (needs make up)
+	uv run pytest -q -m integration tests/integration/test_retrain_trigger.py

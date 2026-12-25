@@ -403,3 +403,68 @@ version 3. The quality columns cover August 2020, 88,759 transactions.
 `tactic_shift` moved fraud to `home`, `health_fitness` and `food_dining`. Each of the two injectors
 takes 0.7 s for the whole split. `malformed` broke 4,424 of the 88,759 messages of August, 4.98% with
 a configured share of 5%.
+
+## Retrain trigger
+
+Measured on 2026-12-25 on the same machine, on Windows. The drift and label flows ran for every week
+and day of the `replay` split, and the trigger read their gauges over HTTP. The limits are 0.4 for
+`drift_share`, 0.2 for `score_psi` and 0.785 for `capture_rate`: 80% of 0.981, which the champion
+catches on `holdout`. The model is `fraud-scorer` version 3.
+
+### Clean data
+
+The decisions are those the scorer made for the unchanged split. They were made by version 1, which
+is the same model as version 3: equal trees and thresholds, and equal scores for 105,937 decisions.
+
+| Period | Days checked | Triggers | Highest `drift_share` | Highest `score_psi` | Lowest `capture_rate` |
+| --- | --- | --- | --- | --- | --- |
+| 2020-07-02 to 2020-11-30 | 152 | **0 false triggers** (target 0) | 0.33 | 0.097 | 0.928 |
+| December 2020 | 31 | 1, natural drift | 0.60 | 0.158 | 0.953 |
+
+The first period has 21 weeks, so more than five times the 4 clean weeks that were asked for. The
+capture rate is known from 2020-08-01 on, and compared from 50 frauds in the window.
+
+The trigger in December is reported apart, because the shopping season really changes the features.
+It fired on 2020-12-09 on `drift_share` alone (0.53), at the end of the first full week of December.
+The later weeks, up to 0.60, fell into the cooldown.
+
+Without the minimum of 50 frauds there would have been one false trigger, on 2020-08-01: the window
+had 3 frauds, and one was missed.
+
+### With `tactic_shift`
+
+The replayer's injector changed the fraud from 2020-08-01 on. Six scorer containers scored the 276,131
+transactions from 2020-07-01 to 2020-10-14 from Kafka in 8 min 47 s, on topics and tables of their own.
+
+| Trigger | Signal | Days after the start of the drift | `capture_rate` | `drift_share` | `score_psi` |
+| --- | --- | --- | --- | --- | --- |
+| 2020-09-04 | `capture_rate` only | **34** | 0.770 | 0.07 | 0.013 |
+| 2020-10-04, after the cooldown | `capture_rate` only | 64 | 0.043 | 0.33 | 0.080 |
+
+Of the 34 days, 30 are the delay of the labels. The other 4 pass until enough of the 348 frauds in the
+30-day window are of the new kind. Without a new model, the capture rate falls to 0.029. No drift
+signal fired in the whole run: its highest `drift_share` was 0.33, as in the clean run.
+
+`make drift`, `make labels` and `make retrain-trigger` were also started as three processes on ports
+8003 and 8004, with the decisions up to 2020-09-04. They gave the same trigger, with the same capture
+rate, and started the training pipeline.
+
+### What the retraining achieves
+
+At the first trigger, the labels until 2020-08-05 are known. `holdout` then has 69 frauds of the new
+kind, and `val` and `train` have none, so this training cannot learn the new tactic. The training that
+the three processes started, with 30 trials, took 13 min. The gate rejected its model for `pr_auc` and
+`slice:grocery_net`.
+
+At the second one, labels until 2020-09-04 are known, and `train` has 94 frauds of the new kind among
+its 415. This training was run with 10 trials and took 2 min 50 s. Both models were then compared on
+the 26,496 transactions from 2020-10-04 on, which neither was trained on, with 173 frauds:
+
+| Model | PR-AUC | Capture rate | False decline rate |
+| --- | --- | --- | --- |
+| Champion | 0.098 | 0.104 | 0.14% |
+| Retrained at the second trigger | 0.696 | 0.757 | 0.53% |
+
+**The promotion gate rejected the retrained model**, with `fdr` as the only reason: it declines more
+legitimate transactions than the champion, and the gate allows no increase at all. The new fraud looks
+like ordinary purchases, so a model that catches it has to decline some of those.

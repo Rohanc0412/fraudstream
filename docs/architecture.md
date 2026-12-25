@@ -13,9 +13,10 @@ transactions and writes a decision for each. In shadow mode it also stores what 
 have decided. The API scores single transactions in the same way, but stores nothing. The training
 pipeline reads the feature table, registers a model version and makes it the champion if it passes
 the promotion gate. The drift pipeline compares each week of decisions with the champion's training
-data and shows the result to Prometheus; it does not start a training yet. The label pipeline
-measures the decisions every simulated day with the labels that have arrived by then. Baseline
-training logs a run to MLflow for comparison and registers nothing.
+data and shows the result to Prometheus. The label pipeline measures the decisions every simulated
+day with the labels that have arrived by then. The retrain trigger reads the results of both and
+starts the training pipeline on recent data when one is beyond its limit. Baseline training logs a
+run to MLflow for comparison and registers nothing.
 
 ```mermaid
 flowchart LR
@@ -37,7 +38,12 @@ flowchart LR
     postgres -->|decisions of a week| drift[Drift pipeline]
     registry -->|reference of the champion| drift
     postgres -->|decisions, released labels| labels[Label pipeline]
-    drift -->|retrain| training[Training pipeline]
+    drift -->|drift_share, score_psi| trigger[Retrain trigger]
+    labels -->|capture_rate| trigger
+    registry -->|baseline capture rate| trigger
+    trigger -->|trigger row| postgres
+    trigger -->|retrain| training[Training pipeline]
+    postgres -->|recent labelled decisions| training
     training -->|promotion gate| registry
 ```
 
@@ -63,9 +69,16 @@ flowchart LR
 | `register` | | New version of `fraud-scorer` with its tags |
 | `gate_and_promote` | `holdout` | Moves `champion` to the new version if it passes the gate |
 
-The version tags are `decline_threshold`, `review_threshold`, `pr_auc`, `recall_at_1pct_fpr` and
-`false_decline_rate`. The last three are measured on `holdout`. `slices.json` is an artifact of the
-MLflow run that the version's `run_id` names.
+The version tags are `decline_threshold`, `review_threshold`, `pr_auc`, `recall_at_1pct_fpr`,
+`false_decline_rate` and `capture_rate`. The last four are measured on `holdout`. `slices.json`
+is an artifact of the MLflow run that the version's `run_id` names.
+
+When the [retrain trigger](#retrain-trigger) starts the flow, one more step, `split_recent_rows`,
+replaces the fixed splits. It takes the 12 months that end 30 days before the trigger, because later
+labels are not known yet. Of these, the last 14 days are `holdout` and the 14 days before them `val`.
+Rows from the first decision on come from the tables `decisions` and `labels`, so the model learns
+from what was really on the stream. Older rows come from the feature table. The lengths are under
+`retraining` in `config/model.yaml`.
 
 The gate scores the champion and the new version on the same `holdout` rows. The limits are in
 `config/model.yaml`. The version is rejected for each of these reasons:
@@ -160,6 +173,31 @@ entry `measured live performance`. The settings are under `live_performance` in
 `config/monitoring.yaml`, and the reasons in
 [ADR-0044](decisions.md#adr-0044-live-metrics-from-chargebacks-released-in-the-last-30-days).
 
+## Retrain trigger
+
+`make retrain-trigger` runs next to the drift and label pipelines. It reads their gauges on ports
+8003 and 8004 every second and computes no metric itself. Each new measurement is compared with the
+limits once:
+
+| Signal | Fires if | Limit |
+| --- | --- | --- |
+| `drift_share` | Above the limit | 0.4, `drift.share_alert_threshold` |
+| `score_psi` | Above the limit | 0.2, `retrain_trigger.max_score_psi` |
+| `capture_rate` | Below 80% of the champion's own | `retrain_trigger.max_capture_drop`, and the tag `capture_rate` of the champion version |
+
+```mermaid
+flowchart LR
+    gauges[read gauges] --> clock[advance clock] --> compare[compare with limits] --> cooldown[check cooldown]
+    cooldown --> row[store trigger row] --> retrain[run training pipeline]
+```
+
+One signal is enough. An unknown value never fires, and `capture_rate` is compared only if the window
+has at least 50 frauds. After a trigger, no other one fires for 30 simulated days; the latest row in
+`retrain_triggers` says when that was, so a restart does not forget it. The time of a trigger is the
+event time that the gauges carry, not the time at which they were read. The settings are in
+`config/monitoring.yaml`, and the reasons in
+[ADR-0046](decisions.md#adr-0046-retrain-on-the-first-of-three-signals).
+
 ## Scoring over HTTP
 
 `POST /score` and the scoring consumer both call `score_transaction` in
@@ -189,6 +227,7 @@ The drift pipeline serves its own metrics on port 8003. They keep the values of 
 | `drift_share` | Gauge | Share of the features that have drifted, from 0 to 1 |
 | `score_psi` | Gauge | PSI of the champion's scores against `holdout`; 0 means no change |
 | `feature_drift` | Gauge by `feature` | Drift score of the feature; higher means more drift |
+| `drift_measured_at_seconds` | Gauge | Event time at the end of the window, in Unix seconds |
 
 Until a window has been compared, `drift_share` and `score_psi` are NaN and `feature_drift` is
 missing. `score_psi` is also NaN if the champion made too few decisions in the window.
@@ -201,8 +240,10 @@ The label pipeline serves the values of the latest simulated day on port 8004:
 | `capture_rate` | Gauge | Share of the fraud that was reviewed or declined, from 0 to 1; NaN without fraud |
 | `fraud_dollars_caught` | Gauge | Amount of the fraud that was reviewed or declined |
 | `labels_released` | Gauge | Chargebacks released since the first transaction |
+| `fraud_in_window` | Gauge | Number of frauds behind `capture_rate` |
+| `live_measured_at_seconds` | Gauge | Event time of these values, in Unix seconds |
 
-All four are NaN until the first simulated day has passed.
+All six are NaN until the first simulated day has passed.
 
 The kinds of error are `shadow_scoring` (the challenger failed in shadow mode), `challenger_load` (it
 could not be loaded) and `model_refresh` (the aliases or the champion could not be read). Any other
@@ -238,9 +279,11 @@ each partition minus the offset that the group `fraudstream-scorer` has committe
 | Model routing | `src/fraudstream/serving/model_router.py` | Built; no stage writes the rollout keys yet |
 | Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer, the drift pipeline and the label pipeline |
 | Drift detection | `src/fraudstream/monitoring/drift_detector.py` | Built |
-| Drift pipeline | `src/fraudstream/pipelines/drift_pipeline.py` | Built; runs on the host, does not start a training yet |
+| Drift pipeline | `src/fraudstream/pipelines/drift_pipeline.py` | Built; runs on the host |
 | Label join | `src/fraudstream/monitoring/label_join.py` | Built |
 | Label pipeline | `src/fraudstream/pipelines/label_pipeline.py` | Built; runs on the host |
+| Retrain trigger | `src/fraudstream/monitoring/retrain_trigger.py` | Built; runs on the host |
+| Data of a retraining | `src/fraudstream/training/recent_training_data.py` | Built |
 | Event-time schedule | `src/fraudstream/pipelines/event_time_schedule.py` | Built; starts the runs of both pipelines |
 | Dashboard | `observability/grafana/dashboards/scoring.json` | Built |
 | Client factories | `src/fraudstream/clients/` | Built |
@@ -319,6 +362,7 @@ the consumer group `fraudstream-scorer`, so each partition, and with it each car
 | `labels` | Postgres table | Fraud labels of the replayed transactions, at most one per source |
 | `decisions` | Postgres table, indexed by `ts` | One decision per transaction |
 | `shadow_scores` | Postgres table | What the challenger would have decided, one row per transaction in shadow mode |
+| `retrain_triggers` | Postgres table | One row each time the retrain trigger fired |
 | `schema_migrations` | Postgres table | Names of the migrations that have run |
 | `fraud-scorer` | MLflow registered model | One version per training pipeline run |
 | `champion`, `challenger` | MLflow aliases | Live model and rollout candidate |
@@ -364,6 +408,16 @@ Nothing acts on these rows. Join them with `decisions` on `trans_num` to compare
 | `score` | Fraud probability from the challenger |
 | `decision` | What the challenger's own thresholds make of the score |
 | `model_version` | Version of the challenger |
+
+## Retrain triggers table
+
+| Column | Meaning |
+| --- | --- |
+| `fired_at` | Primary key; event time of the measurement that fired |
+| `signals` | Every signal that was beyond its limit then |
+| `drift_share`, `score_psi`, `capture_rate` | Values at that time; null if unknown |
+| `capture_baseline` | `capture_rate` of the champion on `holdout` |
+| `model_version` | Champion at that time |
 
 ## Labels table
 

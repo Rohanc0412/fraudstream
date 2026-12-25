@@ -6,8 +6,11 @@ that the pipeline stages may use. The replayer stamps each message with it, so t
 sending to decision can be measured. Everything else runs on event time.
 """
 
+import math
 import time
+import urllib.request
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -19,11 +22,17 @@ from prometheus_client import (
     Histogram,
     start_http_server,
 )
+from prometheus_client.parser import text_string_to_metric_families
 
 MONITORING_CONFIG_PATH = Path("config/monitoring.yaml")
 NANOSECONDS_PER_SECOND = 1e9
 # Digits of a time in nanoseconds until the year 2286; anything longer is not a time.
 MAX_NS_DIGITS = 19
+# Pipelines run on the host, where no port is open to other machines.
+PIPELINE_HOST = "127.0.0.1"
+FETCH_TIMEOUT_SECONDS = 5
+DRIFT_PORT = "drift_port"
+LABEL_PORT = "label_port"
 
 # Values of the label kind of SCORING_ERRORS.
 SHADOW_SCORING = "shadow_scoring"
@@ -79,6 +88,11 @@ FEATURE_DRIFT = Gauge(
     ["feature"],
     registry=DRIFT_REGISTRY,
 )
+DRIFT_MEASURED_AT = Gauge(
+    "drift_measured_at_seconds",
+    "Event time at the end of the latest window, in Unix seconds; NaN before the first one.",
+    registry=DRIFT_REGISTRY,
+)
 LIVE_PR_AUC = Gauge(
     "live_pr_auc",
     "Average precision of the live scores on recently released labels; NaN if unknown.",
@@ -99,10 +113,20 @@ LABELS_RELEASED = Gauge(
     "Chargeback labels whose delay has passed, since the first transaction.",
     registry=LABEL_REGISTRY,
 )
+FRAUD_IN_WINDOW = Gauge(
+    "fraud_in_window",
+    "Number of frauds that capture_rate is measured on.",
+    registry=LABEL_REGISTRY,
+)
+LIVE_MEASURED_AT = Gauge(
+    "live_measured_at_seconds",
+    "Event time of the latest live metrics, in Unix seconds; NaN before the first ones.",
+    registry=LABEL_REGISTRY,
+)
 # Gauges start at 0, which would read as a measured value before the first run.
 for _gauge in (
-    *(DRIFT_SHARE, SCORE_PSI),
-    *(LIVE_PR_AUC, CAPTURE_RATE, FRAUD_DOLLARS_CAUGHT, LABELS_RELEASED),
+    *(DRIFT_SHARE, SCORE_PSI, DRIFT_MEASURED_AT, LIVE_MEASURED_AT),
+    *(LIVE_PR_AUC, CAPTURE_RATE, FRAUD_DOLLARS_CAUGHT, LABELS_RELEASED, FRAUD_IN_WINDOW),
 ):
     _gauge.set(float("nan"))
 # Starts every kind at 0, or Prometheus would miss the increase from nothing to the first error.
@@ -134,7 +158,10 @@ def observe_decision_latency(sent_at: str | bytes | None) -> None:
 
 
 def export_drift(
-    drift_share: float | None, score_psi: float | None, feature_drift: Mapping[str, float]
+    drift_share: float | None,
+    score_psi: float | None,
+    feature_drift: Mapping[str, float],
+    measured_at: datetime,
 ) -> None:
     """Replace the drift gauges with the values of a new window.
 
@@ -142,12 +169,15 @@ def export_drift(
         drift_share: Share of the features that drifted; None if unknown.
         score_psi: Population stability index of the scores; None if unknown.
         feature_drift: Drift score of each feature; empty if unknown.
+        measured_at: Event time at the end of the window.
     """
     DRIFT_SHARE.set(float("nan") if drift_share is None else drift_share)
     SCORE_PSI.set(float("nan") if score_psi is None else score_psi)
     FEATURE_DRIFT.clear()
     for feature, drift in feature_drift.items():
         FEATURE_DRIFT.labels(feature).set(drift)
+    # Last, so that a reader who sees a new time also sees the new values.
+    DRIFT_MEASURED_AT.set(measured_at.timestamp())
 
 
 def export_live_performance(
@@ -155,6 +185,8 @@ def export_live_performance(
     capture_rate: float | None,
     fraud_dollars_caught: float,
     labels_released: int,
+    fraud_in_window: int,
+    measured_at: datetime,
 ) -> None:
     """Replace the live performance gauges with the values of a new window.
 
@@ -163,11 +195,16 @@ def export_live_performance(
         capture_rate: Share of the fraud that was reviewed or declined; None if unknown.
         fraud_dollars_caught: Amount of the fraud that was reviewed or declined.
         labels_released: Number of labels released since the first transaction.
+        fraud_in_window: Number of frauds that the capture rate is measured on.
+        measured_at: Event time at the end of the window.
     """
     LIVE_PR_AUC.set(float("nan") if live_pr_auc is None else live_pr_auc)
     CAPTURE_RATE.set(float("nan") if capture_rate is None else capture_rate)
     FRAUD_DOLLARS_CAUGHT.set(fraud_dollars_caught)
     LABELS_RELEASED.set(labels_released)
+    FRAUD_IN_WINDOW.set(fraud_in_window)
+    # Last, for the same reason as in export_drift.
+    LIVE_MEASURED_AT.set(measured_at.timestamp())
 
 
 def serve_scorer_metrics(path: Path = MONITORING_CONFIG_PATH) -> None:
@@ -191,7 +228,7 @@ def serve_drift_metrics(path: Path = MONITORING_CONFIG_PATH) -> None:
     Raises:
         OSError: If the port is in use.
     """
-    _serve_on_host("drift_port", path, DRIFT_REGISTRY)
+    _serve_on_host(DRIFT_PORT, path, DRIFT_REGISTRY)
 
 
 def serve_label_metrics(path: Path = MONITORING_CONFIG_PATH) -> None:
@@ -203,13 +240,35 @@ def serve_label_metrics(path: Path = MONITORING_CONFIG_PATH) -> None:
     Raises:
         OSError: If the port is in use.
     """
-    _serve_on_host("label_port", path, LABEL_REGISTRY)
+    _serve_on_host(LABEL_PORT, path, LABEL_REGISTRY)
+
+
+def fetch_pipeline_gauges(port_name: str, path: Path = MONITORING_CONFIG_PATH) -> dict[str, float]:
+    """Read the gauges that the drift or the label pipeline serves.
+
+    Args:
+        port_name: DRIFT_PORT or LABEL_PORT.
+        path: YAML file with ``metrics`` and that port.
+
+    Returns:
+        Value by name, without the gauges that are unknown (NaN) or have labels.
+
+    Raises:
+        OSError: If the pipeline does not run or does not answer in time.
+    """
+    url = f"http://{PIPELINE_HOST}:{_read_port(port_name, path)}/metrics"
+    with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_SECONDS) as response:
+        page = response.read().decode()
+    return {
+        sample.name: sample.value
+        for metric in text_string_to_metric_families(page)
+        for sample in metric.samples
+        if not sample.labels and not math.isnan(sample.value)
+    }
 
 
 def _serve_on_host(port_name: str, path: Path, registry: CollectorRegistry) -> None:
-    # Pipelines run on the host, where no port is open to other machines. The scorer runs in a
-    # container.
-    start_http_server(_read_port(port_name, path), addr="127.0.0.1", registry=registry)
+    start_http_server(_read_port(port_name, path), addr=PIPELINE_HOST, registry=registry)
 
 
 def _read_port(name: str, path: Path) -> int:

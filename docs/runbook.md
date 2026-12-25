@@ -33,6 +33,9 @@ Run `make help` for the full list.
 | `make verify-t23` | Check the label delay, the live metrics and their schedule; needs `make up` |
 | `make verify-t24` | Check the drift injectors on the test fixture |
 | `make verify-t24-stack` | Check replays with drift and their labels; needs `make up` |
+| `make retrain-trigger` | Retrain when a signal is beyond its limit, until stopped with Ctrl+C |
+| `make verify-t25` | Check the signals, the cooldown and the data of a retraining |
+| `make verify-t25-stack` | Check 4 clean weeks and a `tactic_shift` with a retraining; needs `make up` |
 | `make load-test` | Measure the capacity of one scorer for 10 minutes and append a row to `docs/results.md` |
 | `make load-test MODE=steady` | The same at 100 events per second, for the latency at normal load |
 | `make load-test MODE=scale-out` | The capacity of 3 scorers; one is left afterwards |
@@ -138,6 +141,26 @@ passed, then each new one while a replay runs. The first labels are released aft
 days, so replay more than 30 days to see values. As with `make drift`, do not run a load test at the
 same time. The gauges are on port 8004 (`metrics.label_port` in `config/monitoring.yaml`); what is
 said above about port 8003 applies to it too.
+
+`make retrain-trigger` needs `make up`, `make migrate`, the ingested Parquet file, and `make drift`
+and `make labels` in terminals of their own. If one of the two does not run, the trigger logs
+`cannot read pipeline` and goes on with the other. It checks the values that the gauges show, so
+start it before a replay. If the replay is so fast that a pipeline runs more than once per second,
+it can miss a value. To see why and when it fired:
+
+```bash
+docker compose exec postgres sh -c \
+  'psql -U "$POSTGRES_USER" -d fraud -c "SELECT * FROM retrain_triggers ORDER BY fired_at"'
+```
+
+A training takes about as long as `make train`. During it, the trigger reads no gauges and Ctrl+C
+takes effect only at the end. If the training passes the promotion gate, the new version becomes
+champion at once. If the training fails, the trigger stops with the error. Its row stays and so
+does the cooldown: delete the row before you start it again, or it waits for 30 simulated days.
+Also delete old rows before you replay the same days again.
+
+The trigger needs the tag `capture_rate` on the champion, which versions trained before 2026-12-25
+do not have. Run `make train` and move the alias, as described above for the drift reference.
 
 `make load-test` needs `make scorer` and a scorer that has caught up. `MODE=scale-out` starts two
 more scorers with `docker compose up --scale scorer=3` and removes them at the end, also after an
@@ -299,6 +322,11 @@ The services listen on 127.0.0.1 only.
 | `ModelRegistryError`: has no `drift_reference` | The champion was trained before references were saved | See [Commands](#commands) |
 | Target `drift` is down | `make drift` is not running, or Docker runs on Linux | Run it; on Linux use `curl` |
 | `drift_share` is NaN | No window has passed, or the latest one has under 1,000 decisions | Replay 7 days or more |
+| `ModelRegistryError`: has no `capture_rate` | The champion was trained before the tag was stored | See [Commands](#commands) |
+| `ConfigurationError`: needs `retrain_trigger` or `retraining` values | Invalid settings | Fix `config/monitoring.yaml` or `config/model.yaml` |
+| Trigger logs `suppressed trigger` | The cooldown is running | None needed; see [Commands](#commands) after a failed training |
+| `DataValidationError`: the months until ... leave empty | Too few released labels for a retraining | Replay more days |
+| `UndefinedTable`: `retrain_triggers` | Migration 0006 has not run | Run `make migrate` |
 | Target `labels` is down | `make labels` is not running, or Docker runs on Linux | Run it; on Linux use `curl` |
 | `live_pr_auc` and `capture_rate` are NaN | No fraud label has been released yet | Replay more than 30 days |
 | `ConfigurationError`: needs `live_performance` values | Invalid settings | Fix `config/monitoring.yaml` |

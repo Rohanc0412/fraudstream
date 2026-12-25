@@ -96,6 +96,13 @@ Purpose: map each concept to the file and function that implements it.
 | Live metrics | `monitoring/label_join.py` | `compute_live_performance` | PR-AUC, capture rate and dollars caught |
 | Live gauges | `monitoring/metrics.py` | `export_live_performance` | Own registry, on port 8004 |
 | Label delay on real Postgres | `tests/integration/test_label_pipeline.py` | `test_labels_are_released_*` | Compares every simulated day with the fixture |
+| Retrain signals | `monitoring/retrain_trigger.py` | `find_signals` | Three values against their limits; unknown ones never fire |
+| Cooldown in event time | `monitoring/retrain_trigger.py` | `RetrainTrigger.check` | Compares the `SimClock` with the latest row in Postgres |
+| Gauges read by another process | `monitoring/metrics.py` | `fetch_pipeline_gauges` | HTTP and the Prometheus text parser |
+| Baseline capture rate | `training/thresholds.py` | `capture_rate` | Fraud at or above the review threshold, a tag of the version |
+| Data of a retraining | `training/recent_training_data.py` | `collect_labelled_rows` | Decisions joined to released labels, older rows from the feature table |
+| Splits of a retraining | `data/time_split.py` | `split_recent` | Latest months, counted back from the last released label |
+| Drift to retraining on the stack | `tests/integration/test_retrain_trigger.py` | `test_trigger_*` | Clean weeks and `tactic_shift` through real flows and ports |
 | Evidently smoke test | `tests/unit/monitoring/test_init.py` | `test_data_drift_preset_*` | Drift report on the fixture |
 | Dataset download | `Makefile` | `data` | Kaggle CLI; folder renamed when complete |
 | Test data | `tests/fixtures/generate_sparkov_fixture.py` | `write_fixture` | Seeded, same bytes |

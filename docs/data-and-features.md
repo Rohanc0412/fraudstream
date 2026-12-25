@@ -86,6 +86,10 @@ The function raises `DataValidationError` if a row has no time or one before `tr
 split would be empty. An empty split usually means the profile belongs to other data. Row counts and
 fraud rates are in [Results](results.md#time-split).
 
+A retraining uses other splits. `split_recent` counts back from the latest released label: 14 days of
+`holdout`, 14 days of `val` before it, and `train` from 12 months before the end. The lengths are under
+`retraining` in `config/model.yaml`.
+
 ## Labels
 
 `is_fraud` is 1 for fraud and 0 otherwise. Metrics are reported for all rows, per `category`, and per

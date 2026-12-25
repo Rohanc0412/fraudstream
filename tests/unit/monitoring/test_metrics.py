@@ -5,6 +5,7 @@ import socket
 import time
 import urllib.request
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from prometheus_client import REGISTRY
 from fraudstream.monitoring import metrics
 from fraudstream.monitoring.metrics import observe_decision_latency, read_wall_clock_ns
 
+NOW = datetime.fromtimestamp(1_500_000_000, UTC)
 METRIC_NAMES = {
     "event_to_decision_seconds",
     "fraud_score",
@@ -62,13 +64,19 @@ def test_observe_decision_latency_invalid_header_records_nothing(sent_at: bytes 
     assert read_latency("count") == count
 
 
-def fetch_from_free_port(serve: Callable[[Path], None], port_name: str, folder: Path) -> str:
-    """Serve metrics on a free port and return what is on the page."""
+def write_free_port(port_name: str, folder: Path) -> tuple[Path, int]:
+    """Write a configuration with a port that nobody uses."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     path = folder / "monitoring.yaml"
     path.write_text(f"metrics: {{ {port_name}: {port} }}", encoding="utf-8")
+    return path, port
+
+
+def fetch_from_free_port(serve: Callable[[Path], None], port_name: str, folder: Path) -> str:
+    """Serve metrics on a free port and return what is on the page."""
+    path, port = write_free_port(port_name, folder)
     serve(path)
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as response:
         return response.read().decode()
@@ -86,19 +94,24 @@ def test_serve_scorer_metrics_answers_without_pipeline_gauges(tmp_path: Path) ->
 
 @pytest.mark.unit
 def test_serve_drift_metrics_answers_with_exported_values(tmp_path: Path) -> None:
-    metrics.export_drift(0.25, 0.5, {"amt": 0.75})
+    metrics.export_drift(0.25, 0.5, {"amt": 0.75}, NOW)
 
     body = fetch_from_free_port(metrics.serve_drift_metrics, "drift_port", tmp_path)
 
     values = [line for line in body.splitlines() if not line.startswith("#")]
-    assert values == ["drift_share 0.25", "score_psi 0.5", 'feature_drift{feature="amt"} 0.75']
+    assert values == [
+        "drift_share 0.25",
+        "score_psi 0.5",
+        'feature_drift{feature="amt"} 0.75',
+        "drift_measured_at_seconds 1.5e+09",
+    ]
 
 
 @pytest.mark.unit
 def test_export_drift_unknown_values_replace_older_ones() -> None:
-    metrics.export_drift(0.25, 0.5, {"amt": 0.75})
+    metrics.export_drift(0.25, 0.5, {"amt": 0.75}, NOW)
 
-    metrics.export_drift(None, None, {})
+    metrics.export_drift(None, None, {}, NOW)
 
     share, psi, feature = (
         metrics.DRIFT_REGISTRY.get_sample_value(name, labels)
@@ -117,7 +130,7 @@ def test_export_drift_unknown_values_replace_older_ones() -> None:
 
 @pytest.mark.unit
 def test_serve_label_metrics_answers_with_exported_values(tmp_path: Path) -> None:
-    metrics.export_live_performance(0.75, 0.5, 1234.5, 10)
+    metrics.export_live_performance(0.75, 0.5, 1234.5, 10, 4, NOW)
 
     body = fetch_from_free_port(metrics.serve_label_metrics, "label_port", tmp_path)
 
@@ -127,14 +140,16 @@ def test_serve_label_metrics_answers_with_exported_values(tmp_path: Path) -> Non
         "capture_rate 0.5",
         "fraud_dollars_caught 1234.5",
         "labels_released 10.0",
+        "fraud_in_window 4.0",
+        "live_measured_at_seconds 1.5e+09",
     ]
 
 
 @pytest.mark.unit
 def test_export_live_performance_unknown_values_replace_older_ones() -> None:
-    metrics.export_live_performance(0.75, 0.5, 1234.5, 10)
+    metrics.export_live_performance(0.75, 0.5, 1234.5, 10, 4, NOW)
 
-    metrics.export_live_performance(None, None, 0, 0)
+    metrics.export_live_performance(None, None, 0, 0, 0, NOW)
 
     values = {
         name: metrics.LABEL_REGISTRY.get_sample_value(name)
@@ -149,6 +164,25 @@ def test_export_live_performance_unknown_values_replace_older_ones() -> None:
         },
         nan_ok=True,
     )
+
+
+@pytest.mark.unit
+def test_fetch_pipeline_gauges_returns_known_values_without_labels(tmp_path: Path) -> None:
+    metrics.export_drift(0.25, None, {"amt": 0.75}, NOW)
+    path, _ = write_free_port(metrics.DRIFT_PORT, tmp_path)
+    metrics.serve_drift_metrics(path)
+
+    gauges = metrics.fetch_pipeline_gauges(metrics.DRIFT_PORT, path)
+
+    assert gauges == {"drift_share": 0.25, "drift_measured_at_seconds": NOW.timestamp()}
+
+
+@pytest.mark.unit
+def test_fetch_pipeline_gauges_without_server_raises(tmp_path: Path) -> None:
+    path, _ = write_free_port(metrics.LABEL_PORT, tmp_path)
+
+    with pytest.raises(OSError, match="refused"):
+        metrics.fetch_pipeline_gauges(metrics.LABEL_PORT, path)
 
 
 @pytest.mark.unit

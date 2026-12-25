@@ -135,6 +135,8 @@ def test_main_offline_metric_tags_come_from_holdout(runs: PipelineRuns) -> None:
 
     assert float(version.tags["pr_auc"]) == pytest.approx(pr_auc(holdout["is_fraud"], scores))
     assert float(version.tags["false_decline_rate"]) == pytest.approx(declined.mean())
+    stopped = scores[~is_legitimate] >= float(version.tags["review_threshold"])
+    assert float(version.tags["capture_rate"]) == pytest.approx(stopped.mean())
 
 
 @pytest.mark.unit

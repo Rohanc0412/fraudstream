@@ -26,6 +26,11 @@ tuning:
     min_data_in_leaf: { start: 100, low: 10, high: 500, log: true } # Fewest training rows in a leaf
     feature_fraction: { start: 1.0, low: 0.5, high: 1.0, log: false } # Share of features per tree
     lambda_l2: { start: 0.0, low: 0.0, high: 20.0, log: false } # Penalty on large leaf values
+# Data of a retraining: the latest months whose labels have been released, split by time.
+retraining:
+  window_months: 12 # Months of event time in train, val and holdout together
+  val_days: 14 # Days before holdout that tune the model and its thresholds
+  holdout_days: 14 # Latest days, for the promotion gate
 # Business settings for choosing the decline and review thresholds of a model version.
 thresholds:
   fp_cost: 15 # Dollars lost per declined legitimate transaction; missed fraud costs its amount

@@ -106,6 +106,21 @@ def false_decline_rate(y: npt.ArrayLike, p: npt.ArrayLike, thr: float) -> float:
     return float((np.asarray(p)[is_legitimate] >= thr).mean())
 
 
+def capture_rate(y: npt.ArrayLike, p: npt.ArrayLike, review_threshold: float) -> float:
+    """Compute the share of fraud that a model version sends to review or declines.
+
+    Args:
+        y: Labels, 1 for fraud and 0 otherwise; at least one must be 1.
+        p: Fraud scores in the same order.
+        review_threshold: Lowest score that is not approved.
+
+    Returns:
+        Reviewed or declined fraud divided by all fraud, as the live metric of the same name.
+    """
+    is_fraud = np.asarray(y) == 1
+    return float((np.asarray(p)[is_fraud] >= review_threshold).mean())
+
+
 def choose_thresholds(
     y: npt.ArrayLike, amt: npt.ArrayLike, p: npt.ArrayLike, config: ThresholdConfig
 ) -> Thresholds:

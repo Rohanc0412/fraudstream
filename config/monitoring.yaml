@@ -18,6 +18,13 @@ drift:
   feature_threshold: 0.1 # Drift score from which a feature counts as drifted
   share_alert_threshold: 0.4 # A window has drifted if a larger share of the features has
   poll_seconds: 5 # Seconds of real time between two looks at the decisions table
+# When the retrain trigger starts a training. Its limit for drift_share is share_alert_threshold above.
+retrain_trigger:
+  max_score_psi: 0.2 # A higher score_psi fires; 0.2 is the usual limit for a large shift
+  max_capture_drop: 0.2 # Fires if capture_rate is more than this share below the champion's on holdout
+  min_fraud: 50 # Fewest frauds with a released label for which capture_rate is compared
+  cooldown_days: 30 # Days of event time after a trigger in which no other one fires
+  poll_seconds: 1 # Seconds of real time between two looks at the pipelines' gauges
 # Drift that the replayer can add to the stream, --inject.
 drift_injection:
   seed: 42 # Seed of every random choice; the same seed and data give the same drift
