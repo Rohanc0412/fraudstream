@@ -71,7 +71,7 @@ Purpose: map each concept to the file and function that implements it.
 | Hyperparameter search | `training/hyperparameter_tuning.py` | `tune` | Optuna; a child run per trial |
 | Early stopping | `training/hyperparameter_tuning.py` | `fit_with_early_stopping` | Stops on PR-AUC of `val` |
 | Model registration | `pipelines/training_pipeline.py` | `register` | Version and tags in one call |
-| Promotion gate | `training/promotion_gate.py` | `gate` | Both models on the same `holdout` rows |
+| Promotion gate | `training/promotion_gate.py` | `gate` | Both models on the same latest labelled rows; dollars, not only ranking |
 | Promotion after a pass | `pipelines/training_pipeline.py` | `gate_and_promote` | Logs reasons as run tags |
 | Champion and challenger | `registry/model_aliases.py` | `ModelAliases` | Moves MLflow aliases |
 | First champion | `registry/model_aliases.py` | `ModelAliases.bootstrap` | Lowest version number |

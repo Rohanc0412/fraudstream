@@ -192,6 +192,8 @@ def test_trigger_tactic_shift_fires_on_capture_rate_and_retrains(
     model_config = training.load_model_config()._replace(experiment_name=model_name)
     monkeypatch.setattr(training, "load_model_config", lambda: model_config)
     monkeypatch.setattr(training, "load_recent_window", lambda: SHORT_WINDOW)
+    gate = Mock(wraps=training.gate)
+    monkeypatch.setattr(training, "gate", gate)
     new_versions = []
 
     def retrain(now: datetime) -> None:
@@ -221,3 +223,11 @@ def test_trigger_tactic_shift_fires_on_capture_rate_and_retrains(
     assert run.info.status == "FINISHED"
     assert run.data.params["split_profile"] == "recent"
     assert run.data.params["retrained_at"] == time.isoformat()
+    # The gate judges on the latest days with released labels, as they were on the stream.
+    gated = gate.call_args.args[2]
+    labelled_until = pd.Timestamp(time) - load_label_delay()
+    is_recent = shifted["ts"].between(
+        labelled_until - pd.Timedelta(days=SHORT_WINDOW.holdout_days), labelled_until
+    )
+    assert gated["ts"].tolist() == shifted.loc[is_recent, "ts"].tolist()
+    assert gated["amt"].tolist() == shifted.loc[is_recent, "amt"].tolist()

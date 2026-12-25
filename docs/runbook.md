@@ -307,8 +307,8 @@ The services listen on 127.0.0.1 only.
 | `ConfigurationError` naming `fp_cost` | Invalid `thresholds` settings | Fix `config/model.yaml` |
 | `DataValidationError`: needs fraud and legitimate | The split has one class only | Use a longer period |
 | `ConfigurationError` naming a search range | Invalid `tuning` settings | Fix `config/model.yaml` |
-| `ConfigurationError` naming `promotion_gate` | Negative limit | Fix `config/model.yaml` |
-| New version rejected with `pr_auc` on unchanged data | It equals the champion | None needed (ADR-0028) |
+| `ConfigurationError` naming `promotion_gate` | Negative limit, or a ceiling of 1 (100%) or more | Fix `config/model.yaml` |
+| New version rejected with `pr_auc,cost` on unchanged data | It equals the champion | None needed (ADR-0028) |
 | `ModelRegistryError`: no `decline_threshold` | Version not from the pipeline | Run `make train` |
 | `ModelRegistryError`: no `review_threshold` | Version not from the pipeline | Run `make train` |
 | `make scorer` fails, log says `has no champion` | No model is registered | Run `make train` |

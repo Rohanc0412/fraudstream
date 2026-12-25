@@ -103,7 +103,7 @@ def test_main_offline_equal_second_version_is_rejected(runs: PipelineRuns) -> No
     tags = runs.parents[1].data.tags
 
     assert tags["gate_result"] == "rejected"
-    assert tags["gate_reasons"] == "pr_auc"
+    assert tags["gate_reasons"] == "pr_auc,cost"
     assert tags["gate_champion_version"] == "1"
     aliases = ModelAliases(MlflowClient(), runs.versions[0].name)
     assert aliases.get(CHAMPION) == "1"
