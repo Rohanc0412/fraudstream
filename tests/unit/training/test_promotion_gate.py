@@ -119,13 +119,17 @@ def test_gate_and_promote_moves_champion_only_after_pass(
 
 @pytest.fixture
 def rows() -> pd.DataFrame:
-    """Ten frauds and ten legitimate transactions per category; ``travel`` has no fraud."""
+    """Ten frauds and ten legitimate transactions per category; ``travel`` has no fraud.
+
+    Every amount is 100 dollars, and a false decline costs 15.
+    """
     categories = ["home", "misc_net", "travel"]
     labels = ([1] * 10 + [0] * 10) * 2 + [0] * 20
     return pd.DataFrame(
         {
             "category": np.repeat(categories, 20),
             "is_fraud": labels,
+            "amt": 100.0,
             "ts": pd.Timestamp("2019-02-10", tz="UTC"),
         }
     )
@@ -147,8 +151,70 @@ def gate_scores(
     return gate(old, new, rows)[1]
 
 
+@pytest.fixture
+def many_rows(rows: pd.DataFrame) -> pd.DataFrame:
+    """The rows 20 times: 400 frauds and 800 legitimate transactions, so rates below 1% exist."""
+    return pd.concat([rows] * 20, ignore_index=True)
+
+
+def make_champion_and_challenger(
+    rows: pd.DataFrame, missed_frauds: int, false_declines: int
+) -> tuple[pd.Series, pd.Series]:
+    """Scores of a champion that misses some fraud and of a challenger that declines good customers.
+
+    At a threshold of 0.5, the champion declines nothing wrongly and the challenger misses nothing.
+    """
+    is_fraud = rows["is_fraud"] == 1
+    challenger = is_fraud * 0.8 + 0.1
+    champion = challenger.copy()
+    champion[rows.index[is_fraud][:missed_frauds]] = 0.0
+    challenger[rows.index[~is_fraud][:false_declines]] = 0.6
+    return champion, challenger
+
+
 @pytest.mark.unit
-def test_gate_more_false_declines_at_own_threshold_gives_only_fdr(
+def test_gate_higher_recall_with_small_rise_of_false_declines_passes(
+    monkeypatch: pytest.MonkeyPatch, many_rows: pd.DataFrame
+) -> None:
+    # 200 missed frauds cost 20,000 dollars; 4 false declines, a rate of 0.5%, cost 60.
+    champion, challenger = make_champion_and_challenger(many_rows, 200, false_declines=4)
+
+    assert gate_scores(monkeypatch, many_rows, champion, challenger) == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("false_declines", "expected"), [(8, []), (9, ["fdr_ceiling"])])
+def test_gate_cheaper_challenger_is_rejected_only_above_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+    many_rows: pd.DataFrame,
+    false_declines: int,
+    expected: list[str],
+) -> None:
+    # 8 of 800 are exactly the 1% allowed.
+    champion, challenger = make_champion_and_challenger(many_rows, 200, false_declines)
+
+    assert gate_scores(monkeypatch, many_rows, champion, challenger) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("false_declines", "expected"), [(6, []), (7, ["cost"])])
+def test_gate_challenger_that_costs_more_is_rejected_below_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+    many_rows: pd.DataFrame,
+    false_declines: int,
+    expected: list[str],
+) -> None:
+    # The champion ranks 1 fraud last and misses it: 100 dollars, against 90 or 105.
+    champion, challenger = make_champion_and_challenger(many_rows, 1, false_declines)
+    monkeypatch.setattr(
+        promotion_gate, "load_gate_config", lambda: load_gate_config()._replace(min_pr_auc_gain=0)
+    )
+
+    assert gate_scores(monkeypatch, many_rows, champion, challenger) == expected
+
+
+@pytest.mark.unit
+def test_gate_more_false_declines_at_own_threshold_gives_cost_and_ceiling(
     monkeypatch: pytest.MonkeyPatch, rows: pd.DataFrame
 ) -> None:
     perfect = rows["is_fraud"] * 0.8 + 0.1
@@ -156,7 +222,7 @@ def test_gate_more_false_declines_at_own_threshold_gives_only_fdr(
 
     reasons = gate_scores(monkeypatch, rows, worse, perfect, thresholds=(0.5, 0.05))
 
-    assert reasons == ["fdr"]
+    assert reasons == ["cost", "fdr_ceiling"]
 
 
 @pytest.mark.unit
@@ -198,10 +264,15 @@ def test_gate_scores_both_models_on_same_rows(
 
 
 @pytest.mark.unit
-def test_load_gate_config_negative_limit_raises(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("min_gain", "max_rate"), [(-0.1, 0.01), (0.005, 1.0)])
+def test_load_gate_config_limit_outside_range_raises(
+    tmp_path: Path, min_gain: float, max_rate: float
+) -> None:
     path = tmp_path / "model.yaml"
     path.write_text(
-        "promotion_gate: {min_pr_auc_gain: -0.1, max_slice_drop: 0.03}", encoding="utf-8"
+        f"promotion_gate: {{min_pr_auc_gain: {min_gain}, max_slice_drop: 0.03,"
+        f" max_false_decline_rate: {max_rate}}}",
+        encoding="utf-8",
     )
 
     with pytest.raises(ConfigurationError, match="promotion_gate"):

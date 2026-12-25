@@ -80,14 +80,17 @@ Rows from the first decision on come from the tables `decisions` and `labels`, s
 from what was really on the stream. Older rows come from the feature table. The lengths are under
 `retraining` in `config/model.yaml`.
 
-The gate scores the champion and the new version on the same `holdout` rows. The limits are in
-`config/model.yaml`. The version is rejected for each of these reasons:
+The gate scores the champion and the new version on the same `holdout` rows. In a retraining, these
+are the latest 14 days with released labels, as they were on the stream. `make train` has no event
+time to count back from and uses the `holdout` of its split profile. Each model declines at its own
+threshold. The limits are in `config/model.yaml`. The version is rejected for each of these reasons:
 
 | Reason | Meaning |
 | --- | --- |
 | `pr_auc` | PR-AUC is not at least 0.005 above the champion's |
 | `slice:<name>` | PR-AUC of a category or part of the day fell by more than 0.03 |
-| `fdr` | More legitimate transactions are declined, each model at its own threshold |
+| `cost` | Missed fraud dollars plus 15 dollars per false decline are not below the champion's |
+| `fdr_ceiling` | More than 1% of the legitimate transactions are declined |
 
 The MLflow run gets the tags `gate_result` (`passed`, `rejected` or `bootstrap`), `gate_reasons` and
 `gate_champion_version`. Without a champion, the first registered version becomes champion. If that

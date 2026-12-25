@@ -700,6 +700,10 @@ The feature cache of ADR-0024 is the only cache, so Prefect's own is off.
 
 ## ADR-0028: Promotion gate against the champion on the same holdout
 
+The rule on the false decline rate was replaced by
+[ADR-0047](#adr-0047-promotion-gate-on-cost-with-a-ceiling-on-false-declines). The rest still
+applies.
+
 ### Context
 
 A retrained model can be worse than the live one, overall or only for some transactions. Metrics
@@ -726,7 +730,8 @@ by its number and does not set `challenger`.
 
 ### Consequences
 
-- Retraining on unchanged data is always rejected with `pr_auc`.
+- Retraining on unchanged data is always rejected with `pr_auc`, and since ADR-0047 also with
+  `cost`.
 - Slices with only fraud or only legitimate transactions are not compared.
 - A slice with few fraud rows can fall by more than 0.03 by chance and block a good model. In the
   Sparkov `holdout`, `travel` has 16.
@@ -1496,9 +1501,9 @@ and leaves the capture rate where it was.
 - A new tactic is noticed only after the label delay: 34 days after its start in the measured run.
 - At that moment only the first days of the new tactic have labels, and all of them are in
   `holdout`. The first retraining cannot learn the tactic; a later one can, after the cooldown.
-- The promotion gate allows no rise of the false decline rate. In the measured run it therefore
-  rejected a retrained model that caught 76% of the new fraud instead of 10%. The rule of ADR-0028 has
-  to change before the system can recover from such a tactic by itself.
+- The promotion gate allowed no rise of the false decline rate. In the measured run it therefore
+  rejected a retrained model that caught 76% of the new fraud instead of 10%.
+  [ADR-0047](#adr-0047-promotion-gate-on-cost-with-a-ceiling-on-false-declines) changes that rule.
 - After a successful promotion, `capture_rate` stays low until the labels of the old decisions have
   left its 30-day window. This can take 60 days, so one unnecessary trigger is possible.
 - A new champion brings its own baseline. One that is promoted while it still misses a new tactic has
@@ -1510,3 +1515,48 @@ and leaves the capture rate where it was.
   or canary phase yet.
 - A replay with more than one simulated day per second can hide a value from the trigger. The next
   day's value follows, so a trigger comes late rather than never.
+
+## ADR-0047: Promotion gate on cost, with a ceiling on false declines
+
+### Context
+
+ADR-0028 rejected every new version that declined more legitimate transactions than the champion.
+After `tactic_shift`, the new fraud looks like ordinary purchases, so a model that catches it has to
+decline some of those. The gate rejected such a model for a false decline rate of 0.5% instead of
+0.1%, and the system could not recover. The rule compared one kind of error and ignored what the
+other one costs.
+
+### Decision
+
+- `cost` replaces `fdr`: missed fraud dollars plus `fp_cost` per false decline must be lower than
+  the champion's on the same rows, each model at its own decline threshold. This is the function
+  that chooses the thresholds, with the same `fp_cost`, so training and gate have one goal.
+- `fdr_ceiling` is new: the false decline rate must not exceed `max_false_decline_rate`, 1%,
+  whatever the champion does. A rate of exactly 1% passes. The gate config rejects a value of 1 or
+  more, because someone who writes `1.0` for 1% would switch the rule off.
+- The PR-AUC margin and the slice rule of ADR-0028 stay.
+- A retraining is judged on the latest 14 days with released labels, read from `decisions` and
+  `labels`, and not on the `holdout` of the split profile (April to June 2020). An integration test
+  checks that the gate gets exactly these rows. On the old period, the new tactic does not exist,
+  and a champion that misses it looks good.
+
+### Alternatives considered
+
+- A fixed allowance, such as 0.5 percentage points more than the champion: simple, but it says
+  nothing about whether the caught fraud is worth it, and several promotions in a row could add up.
+- Cost without a ceiling: one very expensive fraud could justify declining a large share of
+  customers, and `fp_cost` does not cover customers who leave after repeated declines.
+- A ceiling without cost: a model that costs more overall could still pass on PR-AUC.
+- Reading the latest labelled days in `make train` too: it has no event time to count back from, and
+  it also has to work before the first replay. It keeps the `holdout` of its profile.
+
+### Consequences
+
+- The model retrained after `tactic_shift` passes: 7,935 instead of 25,759 dollars in 14 days, with
+  a false decline rate of 0.46% ([results](results.md#gate-on-cost-after-tactic_shift)).
+- The false decline rate can rise from one promotion to the next, but never above the ceiling.
+- The result depends on `fp_cost`, which is an assumption. A higher value makes the gate stricter.
+- The cost of 14 days depends on a few large frauds, so it is noisier than PR-AUC. A model must pass
+  both.
+- After a replay, `make train` still compares on the old period. Use the retrain trigger to replace
+  a champion that has to handle new fraud.

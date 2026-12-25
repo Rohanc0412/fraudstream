@@ -159,6 +159,8 @@ threshold from `val` and is measured on `holdout`.
 | B: random 5% of `train` | 0.932 | 0.955 | 0.01 | 0.19% |
 | C: `train` without fraud in `gas_transport` | 0.903 | 0.380 | 0.02 | 0.27% |
 
+The gate still had the rule `fdr`, which rejected any rise of the false decline rate (ADR-0047):
+
 | Champion | Challenger | Gate |
 | --- | --- | --- |
 | A | B | Rejected: `pr_auc`, `fdr` and 14 slices |
@@ -465,6 +467,30 @@ the 26,496 transactions from 2020-10-04 on, which neither was trained on, with 1
 | Champion | 0.098 | 0.104 | 0.14% |
 | Retrained at the second trigger | 0.696 | 0.757 | 0.53% |
 
-**The promotion gate rejected the retrained model**, with `fdr` as the only reason: it declines more
-legitimate transactions than the champion, and the gate allows no increase at all. The new fraud looks
-like ordinary purchases, so a model that catches it has to decline some of those.
+**The promotion gate rejected the retrained model**, with `fdr` as the only reason: it declined more
+legitimate transactions than the champion, and the gate then allowed no increase at all. The new
+fraud looks like ordinary purchases, so a model that catches it has to decline some of those.
+
+### Gate on cost after `tactic_shift`
+
+Measured on 2026-12-25 on the same machine, on Windows, after the gate rule had changed (ADR-0047).
+The replay with `tactic_shift` and the training at the second trigger, 2020-10-04 with 10 trials,
+were repeated. The training took 2 min 5 s, with `make verify` running next to it.
+
+**The promotion gate passed the retrained model.** It was compared with the champion on the 14 days
+with the latest released labels, 2020-08-21 to 2020-09-03: 38,718 transactions, 160 of them fraud.
+
+| Gate window | Champion | Retrained | Rule |
+| --- | --- | --- | --- |
+| PR-AUC | 0.060 | 0.603 | At least 0.005 higher |
+| Total cost | $25,759 | $7,935 | Lower |
+| Missed fraud | $25,129 | $5,265 | Part of the cost |
+| False declines, $15 each | 42 | 178 | Part of the cost |
+| False decline rate | 0.11% | 0.46% | At most 1% |
+| Capture rate | 0.063 | 0.756 | Not checked |
+
+No slice fell by more than 0.03. The decline threshold of the retrained model is 0.01, the lowest
+one that is tried.
+
+The result holds on the 26,496 later transactions of the table above, which are unseen by both
+models: the cost falls from $21,819 to $6,623, with a false decline rate of 0.53% instead of 0.14%.
