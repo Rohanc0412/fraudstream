@@ -18,7 +18,7 @@ KAGGLE := uv run kaggle
 	verify verify-stack verify-compose verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
-	verify-t22 verify-t22-stack verify-t23
+	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -158,11 +158,11 @@ train-smoke train-fixture: fixture-table
 	uv run python -m fraudstream.pipelines.training_pipeline --input $(SMOKE_INPUT) --profile fixture \
 		--trials 3 $(OFFLINE)
 
-verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 ## Run every check that needs no running services
+verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 ## Run every check that needs no running services
 
 verify-stack: verify-compose verify-t19 ## Run every check that needs running services
 
-verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
+verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -271,3 +271,9 @@ verify-t23: ## Verify the label delay, the live metrics and their daily schedule
 	uv run pytest -q tests/unit/monitoring/test_label_join.py tests/unit/monitoring/test_metrics.py \
 		tests/unit/pipelines/test_label_pipeline.py tests/unit/pipelines/test_event_time_schedule.py
 	uv run pytest -q -m integration tests/integration/test_label_pipeline.py
+
+verify-t24: ## Verify the drift injectors on the test fixture
+	uv run pytest -q tests/unit/simulation tests/unit/streaming/test_transaction_replayer.py
+
+verify-t24-stack: ## Verify replays with drift and their labels on the real Kafka and Postgres (needs make up)
+	uv run pytest -q -m integration tests/integration/test_transaction_replayer.py

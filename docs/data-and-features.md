@@ -98,6 +98,20 @@ The label pipeline uses only labels that have become available. A label also has
 `chargeback`, or `analyst` for a verdict from a manual review. The live metrics use chargebacks only.
 The columns are listed in [Architecture](architecture.md#labels-table).
 
+### Injected drift
+
+The replayer can change the stream from a chosen day on, to test how the system reacts. Everything
+before that day stays as it is. The settings are under `drift_injection` in `config/monitoring.yaml`.
+
+| `--inject` | What changes | Label |
+| --- | --- | --- |
+| `tactic_shift` | Fraud gets a category from the 3 with the lowest fraud rate in `train`, an hour from 10:00 to 15:59 and 0.3 times its amount | Stays fraud |
+| `volume_spike` | Random legitimate transactions of defrauded cards copy category, merchant, amount and time of day from a real fraud, until there is twice as much fraud | Becomes fraud |
+| `malformed` | 5% of the messages lack a field, have a value of the wrong type or are cut off | Stays as it was |
+
+A moved transaction stays on its day, and `unix_time` moves with `ts`. `tactic_shift` keeps the
+merchant, which then does not fit the new category; no feature uses the merchant.
+
 ## Features
 
 `fraudstream.features.feature_engineering.compute_raw_features` computes the features that need no

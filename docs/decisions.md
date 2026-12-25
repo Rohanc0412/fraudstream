@@ -747,7 +747,7 @@ started again.
 The replayer builds each message from `TransactionEvent`, which has no `is_fraud` field and rejects
 unknown ones. The labels of the whole selection go to Postgres in one transaction before the first
 message is sent. `available_at` is `ts` plus 30 days, so readers must compare it with event time.
-Labels that exist are kept.
+Labels that exist are kept. (Since ADR-0045, a label that differs is replaced.)
 
 Before anything is written, the replayer checks that the topic exists with the right number of
 partitions. Pauses between events are the gaps in event time divided by `--speed`. The header
@@ -766,7 +766,7 @@ partitions. Pauses between events are the gaps in event time divided by `--speed
 
 - A reader that ignores `available_at` sees labels from the future.
 - Replaying the same days sends them again, so the scoring consumer must drop repeats.
-- A changed `delay_days` does not affect labels that exist.
+- A changed `delay_days` affects labels that exist only once their days are replayed (ADR-0045).
 - The messages carry every ingested column, including the birth date, job and city of the card holder.
 
 ## ADR-0030: Topics created with rpk, tables with numbered SQL files
@@ -1407,3 +1407,44 @@ Analysts will add labels of their own, but the table allowed one label per trans
 - The replayer needs migration 0005, because its `ON CONFLICT` names the new key.
 - As with drift, decisions of a scorer that is more than 30 days behind on one partition are missing
   at first. The next runs include them while their labels are in the window.
+
+## ADR-0045: Drift injected by the replayer, before the stream
+
+### Context
+
+Drift detection, retraining and rollback need drift that starts on a known day. The Sparkov data has
+no sudden change of fraud. The scoring consumer must not know that drift is simulated.
+
+### Decision
+
+- The replayer applies the injector, so everything behind the `transactions` topic runs as usual.
+- `tactic_shift` and `volume_spike` change the table before the labels are stored and before `--start`
+  and `--end` select the period. Labels and messages come from the same rows, and a replay in several
+  parts gets the same drift as one in a single run.
+- `malformed` changes the finished JSON, because a broken message cannot be a `TransactionEvent`.
+- Rows before the start are set aside and joined again unchanged. Only the rows after it are sorted
+  again, because moved transactions change their order.
+- The low-fraud categories come from `train`, where the champion learned that they are safe. They do
+  not depend on the start.
+- `volume_spike` converts rows instead of adding them, so the number of transactions stays the same
+  and only the fraud rate moves. Each converted row copies one real fraud, which keeps category, merchant,
+  amount and time of day plausible together.
+- `write_labels` replaces a stored label that differs. With `DO NOTHING`, labels from an earlier
+  replay would contradict the injected transactions.
+
+### Alternatives considered
+
+- Injecting in the scorer: no second copy of the data, but test code in the live path.
+- Writing drifted Parquet files: easy to inspect, but one 139 MB file per injector and start.
+- New IDs for injected rows, as in the load test: no clash with earlier decisions, but the cards would
+  lose their history on the first day of drift.
+
+### Consequences
+
+- Days that were already scored keep their old decisions, because the scorer drops repeats. Inject
+  drift only into days that have not been replayed.
+- `tactic_shift` changes only the fraud, 0.4% of the transactions. The features of a week hardly move,
+  so the live metrics must reveal it, 30 days later.
+- Broken messages have a label but no decision, so fraud among them counts as missed.
+- The random choices of `malformed` follow the order of sending, so a replay in several parts breaks
+  other messages than one in a single run. The share is the same.

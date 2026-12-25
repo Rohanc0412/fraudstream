@@ -150,6 +150,27 @@ def test_publish_events_failed_delivery_stops_and_raises(day: pd.DataFrame) -> N
     assert len(producer.messages) == 1
 
 
+def test_publish_events_serializer_decides_the_message_body(day: pd.DataFrame) -> None:
+    producer = FakeProducer()
+
+    publish_events(
+        build_events(day.head(2)), producer, TRANSACTIONS, speed=None, serialize=lambda _: "broken"
+    )
+
+    assert [message["value"] for message in producer.messages] == ["broken", "broken"]
+    assert [message["key"] for message in producer.messages] == day["card_id"].head(2).tolist()
+
+
+@pytest.mark.parametrize("arguments", [["--inject", "malformed"], ["--inject-start", "2019-02-20"]])
+def test_main_inject_without_its_counterpart_exits(
+    arguments: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        transaction_replayer.main(arguments)
+
+    assert "--inject and --inject-start need each other" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(("text", "speed"), [("max", None), ("600", 600.0), ("0.5", 0.5)])
 def test_parse_speed_valid_text_returns_speed(text: str, speed: float | None) -> None:
     assert parse_speed(text) == speed

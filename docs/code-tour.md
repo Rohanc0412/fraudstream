@@ -22,6 +22,8 @@ Purpose: map each concept to the file and function that implements it.
 | Topic creation | `streaming/topics.py` | `create_topics` | Kafka admin client; checks partitions |
 | Replay in event time | `streaming/transaction_replayer.py` | `publish_events` | Divides gaps between events by the speed |
 | Delayed labels | `streaming/transaction_replayer.py` | `write_labels` | `available_at` is `ts` plus 30 days |
+| Injected drift in the rows | `simulation/drift_injectors.py` | `inject_rows` | Changes rows from a day on, then sorts them again |
+| Injected broken messages | `simulation/drift_injectors.py` | `MessageCorrupter` | Replaces the JSON writer of the replayer |
 | Decision message and row | `data/event_models.py` | `DecisionEvent` | One shape for the topic and the table |
 | Order of steps per event | `streaming/scoring_consumer.py` | `ScoringConsumer.process_message` | Commits the offset last |
 | Decision written once | `streaming/scoring_consumer.py` | `write_decision` | `ON CONFLICT DO NOTHING`; returns the stored row |
