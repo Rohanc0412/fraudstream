@@ -3,10 +3,11 @@
 First step of the online pipeline: it reads the file that ingestion writes and sends one split to
 the ``transactions`` topic, which the scoring consumer reads. Messages are keyed by card_id and sent
 in ts order, so each card's events stay in order within one partition. The label is never sent; it
-goes to the Postgres table ``labels`` with the event time from which it may be used.
+goes to the Postgres table ``labels`` with the event time from which it may be used. With --inject,
+the stream drifts from a chosen day on (simulation/drift_injectors.py).
 
 Usage: uv run python -m fraudstream.streaming.transaction_replayer [--speed N|max] [--start DATE]
-[--end DATE] [--split NAME] [--input PATH] [--profile NAME]
+[--end DATE] [--split NAME] [--input PATH] [--profile NAME] [--inject NAME --inject-start DATE]
 """
 
 import argparse
@@ -32,6 +33,13 @@ from fraudstream.exceptions import ConfigurationError, DataValidationError, Even
 from fraudstream.logging_config import get_logger
 from fraudstream.monitoring.metrics import MONITORING_CONFIG_PATH, read_wall_clock_ns
 from fraudstream.settings import Settings
+from fraudstream.simulation.drift_injectors import (
+    INJECTOR_NAMES,
+    MALFORMED,
+    MessageCorrupter,
+    inject_rows,
+    load_injection_config,
+)
 from fraudstream.streaming.topics import SENT_AT_HEADER, TRANSACTIONS, Topic, check_topic
 
 MAX_SPEED = "max"
@@ -39,11 +47,15 @@ MAX_SPEED = "max"
 MAX_POLL_SECONDS = 1.0
 
 type DeliveryCallback = Callable[[KafkaError | None, Message], None]
+type EventSerializer = Callable[[TransactionEvent], str]
 
 INSERT_LABEL = """
     INSERT INTO labels (trans_num, is_fraud, ts, available_at, source)
     VALUES (%s, %s, %s, %s, 'chargeback')
-    ON CONFLICT (trans_num, source) DO NOTHING
+    ON CONFLICT (trans_num, source) DO UPDATE
+    SET is_fraud = EXCLUDED.is_fraud, ts = EXCLUDED.ts, available_at = EXCLUDED.available_at
+    WHERE (labels.is_fraud, labels.ts, labels.available_at)
+        IS DISTINCT FROM (EXCLUDED.is_fraud, EXCLUDED.ts, EXCLUDED.available_at)
 """
 
 
@@ -103,7 +115,8 @@ def write_labels(
         delay: Event time from a transaction until its label may be used.
 
     Returns:
-        Number of labels added. Labels that exist from an earlier replay stay as they are.
+        Number of labels added or changed. A label from an earlier replay is replaced if it differs,
+        because an injector can change the label and the time of a transaction.
     """
     columns = ["trans_num", "is_fraud", "ts"]
     rows = (
@@ -154,7 +167,11 @@ def build_events(transactions: pd.DataFrame) -> Iterator[TransactionEvent]:
 
 
 def publish_events(
-    events: Iterable[TransactionEvent], producer: Producer, topic: Topic, speed: float | None
+    events: Iterable[TransactionEvent],
+    producer: Producer,
+    topic: Topic,
+    speed: float | None,
+    serialize: EventSerializer = TransactionEvent.model_dump_json,
 ) -> int:
     """Send events to Kafka in the given order and wait until the broker has them all.
 
@@ -163,6 +180,7 @@ def publish_events(
         producer: Idempotent producer, so that a retry neither repeats nor reorders messages.
         topic: Topic to send to.
         speed: Simulated seconds per real second; None sends without pauses.
+        serialize: Turns an event into the body of its message.
 
     Returns:
         Number of events sent.
@@ -186,7 +204,7 @@ def publish_events(
             if speed is not None:
                 delay = (event.ts - first_ts).total_seconds() / speed
                 wait_until(started_at + delay, producer)
-            send_event(event, producer, topic, collect_error)
+            send_event(event, serialize(event), producer, topic, collect_error)
             sent_count += 1
             producer.poll(0)
             if errors:
@@ -211,17 +229,21 @@ def wait_until(due_at: float, producer: Producer) -> None:
 
 
 def send_event(
-    event: TransactionEvent, producer: Producer, topic: Topic, on_delivery: DeliveryCallback
+    event: TransactionEvent,
+    value: str,
+    producer: Producer,
+    topic: Topic,
+    on_delivery: DeliveryCallback,
 ) -> None:
     """Put one event into the producer's buffer, waiting while the buffer is full.
 
     Args:
-        event: Event to send.
+        event: Event to send; its card_id is the key.
+        value: Body of the message.
         producer: Producer that sends it in the background.
         topic: Topic to send to.
         on_delivery: Called with the outcome of the delivery.
     """
-    value = event.model_dump_json()
     while True:
         try:
             producer.produce(
@@ -282,10 +304,29 @@ def main(arguments: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--end", type=date.fromisoformat, help="day after the last simulated day, YYYY-MM-DD"
     )
+    parser.add_argument("--inject", choices=INJECTOR_NAMES, help="drift to add to the stream")
+    parser.add_argument(
+        "--inject-start", type=date.fromisoformat, help="first simulated day with drift, YYYY-MM-DD"
+    )
     options = parser.parse_args(arguments)
+    if (options.inject is None) != (options.inject_start is None):
+        parser.error("--inject and --inject-start need each other")
 
     splits = split_by_time(validate(pd.read_parquet(options.input)), options.profile)
-    transactions = select_period(splits[options.split], options.start, options.end)
+    transactions = splits[options.split]
+    serialize: EventSerializer = TransactionEvent.model_dump_json
+    if options.inject == MALFORMED:
+        serialize = MessageCorrupter(options.inject_start, load_injection_config())
+    elif options.inject is not None:
+        # Before the period is selected, so the drift is the same however the replay is divided.
+        transactions = inject_rows(
+            options.inject,
+            transactions,
+            splits["train"],
+            options.inject_start,
+            load_injection_config(),
+        )
+    transactions = select_period(transactions, options.start, options.end)
     settings = Settings()
     producer = create_kafka_producer(settings)
     check_topic(producer, TRANSACTIONS)
@@ -295,9 +336,13 @@ def main(arguments: Sequence[str] | None = None) -> None:
     # available_at, so an early label does no harm.
     with create_postgres_connection(settings) as connection:
         label_count = write_labels(connection, transactions, load_label_delay())
-    logger.info("stored labels", extra={"rows": len(transactions), "added": label_count})
-    sent_count = publish_events(build_events(transactions), producer, TRANSACTIONS, options.speed)
+    logger.info("stored labels", extra={"rows": len(transactions), "written": label_count})
+    sent_count = publish_events(
+        build_events(transactions), producer, TRANSACTIONS, options.speed, serialize
+    )
     logger.info("replayed transactions", extra={"sent": sent_count, "topic": TRANSACTIONS.name})
+    if isinstance(serialize, MessageCorrupter):
+        logger.info("broke messages", extra={"corrupted": serialize.corrupted_count})
 
 
 if __name__ == "__main__":

@@ -387,3 +387,19 @@ not full yet (14 days for the two shorter windows, which were measured every thi
 
 Reading and measuring one 30-day window of up to 84,000 labels takes at most 0.42 s, with three
 running at once.
+
+## Injected drift
+
+Measured on 2026-12-24 on the same machine, on Windows. The injectors changed the `replay` split from
+2020-08-01 on. Features were then computed again from 2020-07-01 and scored offline by the champion,
+version 3. The quality columns cover August 2020, 88,759 transactions.
+
+| Injector | Fraud rate from 2020-08-01 | Fraud in August | PR-AUC | Capture rate |
+| --- | --- | --- | --- | --- |
+| None | 0.384% (1,691 of 439,813) | 415 | 0.974 | 0.969 |
+| `tactic_shift` | 0.384% (1,691 of 439,813) | 415 | 0.036 | 0.031 |
+| `volume_spike` | 0.769% (3,382 of 439,813) | 768 | 0.852 | 0.786 |
+
+`tactic_shift` moved fraud to `home`, `health_fitness` and `food_dining`. Each of the two injectors
+takes 0.7 s for the whole split. `malformed` broke 4,424 of the 88,759 messages of August, 4.98% with
+a configured share of 5%.

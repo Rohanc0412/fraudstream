@@ -18,6 +18,15 @@ drift:
   feature_threshold: 0.1 # Drift score from which a feature counts as drifted
   share_alert_threshold: 0.4 # A window has drifted if a larger share of the features has
   poll_seconds: 5 # Seconds of real time between two looks at the decisions table
+# Drift that the replayer can add to the stream, --inject.
+drift_injection:
+  seed: 42 # Seed of every random choice; the same seed and data give the same drift
+  shift_category_count: 3 # tactic_shift: number of low-fraud categories that fraud moves to
+  shift_start_hour: 10 # tactic_shift: first hour of the day (UTC) that fraud moves to
+  shift_end_hour: 16 # tactic_shift: hour before which the moved fraud ends
+  shift_amount_factor: 0.3 # tactic_shift: factor on the amount of fraud
+  spike_fraud_factor: 2 # volume_spike: factor on the fraud rate
+  malformed_share: 0.05 # malformed: share of the messages that are broken
 # Load test of the scoring consumer, scripts/run_load_test.py.
 load_test:
   max_lag: 1000 # The replay pauses while this many of its transactions wait to be scored

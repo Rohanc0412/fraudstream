@@ -8,14 +8,14 @@ This is the target design. Ingestion, table validation, the time split, baseline
 services, client factories, settings, logging and the event-time clock exist today. The features
 from card history and the stores for card state exist too. The batch feature builder uses them to
 write the feature table. The transaction replayer sends the `replay` split to Kafka and stores its
-labels in Postgres. The scoring consumer reads the transactions and
-writes a decision for each. In shadow mode it also stores what the challenger would have decided.
-The API scores single transactions in the same way, but stores nothing. The training pipeline reads
-the feature table, registers a model version and makes it the champion if it passes the promotion
-gate. The drift pipeline compares each week of decisions with the champion's training data and shows
-the result to Prometheus; it does not start a training yet. The label pipeline measures the decisions
-every simulated day with the labels that have arrived by then. Baseline training logs a run to MLflow
-for comparison and registers nothing.
+labels in Postgres; on request it adds drift from a chosen day on. The scoring consumer reads the
+transactions and writes a decision for each. In shadow mode it also stores what the challenger would
+have decided. The API scores single transactions in the same way, but stores nothing. The training
+pipeline reads the feature table, registers a model version and makes it the champion if it passes
+the promotion gate. The drift pipeline compares each week of decisions with the champion's training
+data and shows the result to Prometheus; it does not start a training yet. The label pipeline
+measures the decisions every simulated day with the labels that have arrived by then. Baseline
+training logs a run to MLflow for comparison and registers nothing.
 
 ```mermaid
 flowchart LR
@@ -233,6 +233,7 @@ each partition minus the offset that the group `fraudstream-scorer` has committe
 | Event models | `src/fraudstream/data/event_models.py` | Built |
 | Topics | `src/fraudstream/streaming/topics.py` | Built |
 | Transaction replayer | `src/fraudstream/streaming/transaction_replayer.py` | Built |
+| Drift injectors | `src/fraudstream/simulation/drift_injectors.py` | Built; used by the replayer with `--inject` |
 | Scoring consumer | `src/fraudstream/streaming/scoring_consumer.py` | Built |
 | Model routing | `src/fraudstream/serving/model_router.py` | Built; no stage writes the rollout keys yet |
 | Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer, the drift pipeline and the label pipeline |
@@ -335,6 +336,9 @@ letters, digits, `-` or `_`, so that Redis and Postgres can always store it.
 | Value | `TransactionEvent` as JSON |
 | Header `sent_at` | Wall-clock time of sending in nanoseconds, as text; for latency only |
 
+With `--inject malformed`, a share of the values is broken on purpose. The key and header stay valid.
+The scoring consumer sends them to `transactions.dlq`.
+
 ## Decisions table
 
 A message on `decisions` is a `DecisionEvent` as JSON, with the same fields.
@@ -374,4 +378,5 @@ The primary key is `trans_num` with `source`.
 | `source` | `chargeback` or `analyst`; nothing writes `analyst` labels yet |
 
 The replayer writes the labels before it sends the transactions. A reader must therefore compare
-`available_at` with the event-time clock and skip labels that are not available yet.
+`available_at` with the event-time clock and skip labels that are not available yet. A replay replaces
+a stored chargeback label that differs from its own, for example after a replay with drift.

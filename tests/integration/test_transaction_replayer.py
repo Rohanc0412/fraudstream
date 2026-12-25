@@ -14,10 +14,13 @@ from uuid import uuid4
 import pandas as pd
 import pytest
 from confluent_kafka import Message, TopicPartition
+from pydantic import ValidationError
 
 from fraudstream.clients.kafka import create_kafka_admin_client, create_kafka_consumer
 from fraudstream.clients.postgres import apply_migrations, create_postgres_connection
+from fraudstream.data.event_models import TransactionEvent
 from fraudstream.settings import Settings
+from fraudstream.simulation.drift_injectors import load_injection_config
 from fraudstream.streaming import transaction_replayer
 from fraudstream.streaming.topics import TRANSACTIONS, Topic, create_topics
 from tests.fixtures.isolated_scorer import run_rpk
@@ -149,3 +152,68 @@ def test_main_second_replay_sends_again_but_adds_no_labels(replay: Replay) -> No
     message_count = sum(len(batch) for batch in read_messages(replay).values())
     assert message_count == 2 * len(replay.expected)
     assert count_labels(replay.settings) == len(replay.expected)
+
+
+def read_labels(settings: Settings) -> dict[str, tuple[bool, datetime, datetime]]:
+    """Read the labels by transaction."""
+    with create_postgres_connection(settings) as connection:
+        rows = connection.execute("SELECT trans_num, is_fraud, ts, available_at FROM labels")
+        return {trans_num: (is_fraud, ts, due) for trans_num, is_fraud, ts, due in rows}
+
+
+@pytest.mark.parametrize("name", ["tactic_shift", "volume_spike"])
+def test_main_injected_replay_updates_labels_to_match_the_messages(
+    replay: Replay, name: str
+) -> None:
+    # All days, because the first ones have no fraud.
+    whole_split = replay.arguments[: replay.arguments.index("--start")]
+    transaction_replayer.main(whole_split)
+    clean_labels = read_labels(replay.settings)
+    sent_before = {partition: len(batch) for partition, batch in read_messages(replay).items()}
+
+    transaction_replayer.main([*whole_split, "--inject", name, "--inject-start", f"{DAY:%Y-%m-%d}"])
+
+    labels = read_labels(replay.settings)
+    injected = [
+        json.loads(message.value())
+        for partition, batch in read_messages(replay).items()
+        for message in batch[sent_before[partition] :]
+    ]
+    assert labels != clean_labels
+    assert {body["trans_num"]: datetime.fromisoformat(body["ts"]) for body in injected} == {
+        trans_num: ts for trans_num, (_, ts, _) in labels.items()
+    }
+    assert all(due - ts == timedelta(days=30) for _, ts, due in labels.values())
+    fraud_growth = sum(row[0] for row in labels.values()) - sum(
+        row[0] for row in clean_labels.values()
+    )
+    assert (fraud_growth > 0) == (name == "volume_spike")
+
+    transaction_replayer.main(whole_split)
+
+    assert read_labels(replay.settings) == clean_labels
+
+
+def test_main_malformed_replay_breaks_the_configured_share(replay: Replay) -> None:
+    # All days, because one day is too few messages for a share within one point.
+    whole_split = replay.arguments[: replay.arguments.index("--start")]
+    sent_before = {partition: len(batch) for partition, batch in read_messages(replay).items()}
+
+    transaction_replayer.main(
+        [*whole_split, "--inject", "malformed", "--inject-start", f"{DAY:%Y-%m-%d}"]
+    )
+
+    values = [
+        message.value()
+        for partition, batch in read_messages(replay).items()
+        for message in batch[sent_before[partition] :]
+    ]
+    rejected_count = 0
+    for value in values:
+        try:
+            TransactionEvent.model_validate_json(value)
+        except ValidationError:
+            rejected_count += 1
+    share = load_injection_config().malformed_share
+    assert rejected_count / len(values) == pytest.approx(share, abs=0.01)
+    assert count_labels(replay.settings) == len(values)

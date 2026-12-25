@@ -31,6 +31,8 @@ Run `make help` for the full list.
 | `make labels` | Measure the live model every simulated day until stopped with Ctrl+C |
 | `curl http://127.0.0.1:8004/metrics` | Read the live metrics while `make labels` runs |
 | `make verify-t23` | Check the label delay, the live metrics and their schedule; needs `make up` |
+| `make verify-t24` | Check the drift injectors on the test fixture |
+| `make verify-t24-stack` | Check replays with drift and their labels; needs `make up` |
 | `make load-test` | Measure the capacity of one scorer for 10 minutes and append a row to `docs/results.md` |
 | `make load-test MODE=steady` | The same at 100 events per second, for the latency at normal load |
 | `make load-test MODE=scale-out` | The capacity of 3 scorers; one is left afterwards |
@@ -90,11 +92,18 @@ The replayer needs `make up`, `make topics`, `make migrate` and the ingested Par
 | `--end` | Day after the last simulated day | End of the split |
 | `--split` | `train`, `val`, `holdout` or `replay` | `replay` |
 | `--input`, `--profile` | Parquet file, and the profile in `config/split.yaml` that fits it | Real data |
+| `--inject` | Drift to add: `tactic_shift`, `volume_spike` or `malformed` | None |
+| `--inject-start` | First simulated day with drift; needed with `--inject` | None |
 
 For example, `--start 2020-07-01 --end 2020-07-02 --speed 600` replays one day in 2.4 minutes. Each
-run sends its transactions again, and consumers drop repeats by `trans_num`. Labels that exist stay
-unchanged, so a new `delay_days` applies only to new labels. To replay with it from the start, first
-empty the table with `TRUNCATE labels`.
+run sends its transactions again, and consumers drop repeats by `trans_num`. Labels
+that differ from the stored ones replace them, for example after a change of `delay_days`.
+
+To add drift, name an injector and its first day, for example
+`--inject tactic_shift --inject-start 2020-08-01`. The injectors are described in
+[Data and features](data-and-features.md#injected-drift). Replay only days that have not been scored
+yet: the scorer skips a `trans_num` it knows, so the old decision would stay next to the new label.
+If you divide a replay with `--start` and `--end`, give every part the same `--inject` options.
 
 The scorer needs `make up`, `make topics`, `make migrate` and a champion from `make train`. Start it
 before or after a replay; it begins with the oldest message that its group `fraudstream-scorer` has
@@ -313,6 +322,9 @@ The services listen on 127.0.0.1 only.
 | `KafkaException` with `_TRANSPORT` | Redpanda is not running | Run `make up` |
 | `EventDeliveryError` | The broker stopped during a replay | Run `make up`, then replay again |
 | `the split has no transactions from` | `--start` and `--end` miss the split | Choose days inside it |
+| `DataValidationError`: there is no fraud from | `--inject-start` is after the last fraud of the split | Choose an earlier day |
+| `DataValidationError`: `volume_spike` needs | Too few legitimate rows after `--inject-start` | Choose an earlier day, or lower `spike_fraud_factor` |
+| `ConfigurationError`: `drift_injection` values | Invalid settings | Fix `config/monitoring.yaml` |
 | `ClockNotStartedError` | Event time was read before the first event | Call `advance` first |
 | Features ignore a change to the feature code | The cached table is reused | Delete `data/processed/features` |
 | `FileNotFoundError` for `transactions.parquet` | Data not ingested | Run the ingest command |
