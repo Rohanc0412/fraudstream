@@ -508,3 +508,25 @@ Measured on 2026-12-25 on the same machine, on Windows. Single runs.
 
 `CaptureDrop` could not be tried with the stored decisions: the local champion, version 3, was trained
 before the tag `capture_rate` existed, so `capture_rate_baseline` is NaN.
+
+## Rollout
+
+Measured on 2026-12-26 on the same machine, on Windows. Single run of `make verify-t27`: one scorer
+container with the two small test models, 100 transactions per second from the test fixture, and the
+steps of `config/rollout.yaml`, 3 simulated days each. Other tests ran at the same time.
+
+| Step | Transactions | Share of the challenger | Decline rate, champion | Decline rate, challenger | p99, champion | p99, challenger |
+| --- | --- | --- | --- | --- | --- | --- |
+| Shadow | 500 | 0% | 0.60% | 0.80% | 2.46 s | None |
+| 10% | 2,500 | 10.2% | 0.58% | 0.56% | 2.48 s | 2.48 s |
+| 50% | 3,000 | 50.1% | 0.60% | 0.47% | 0.99 s | 0.99 s |
+| 100% | 3,500 | 100.0% | None | 0.57% | None | 0.14 s |
+
+The target is a share within 2 percentage points of `canary_pct`. No errors occurred, version 2 became
+champion, and all 200 transactions sent afterwards were decided by it. The IDs are chosen so that
+their hashes match each share to 0.3 points, so the table shows the delay of the switch and not the
+luck of the draw. The p99 is above that of the [load test](#load-test) because of the other tests.
+
+In an earlier run without a pause between the steps, transactions were sent as fast as possible. The
+shadow step then ended when only 84 of its 1,000 transactions had been scored, because the scorer had
+reached the end on one partition first. The check stopped that rollout with `too_few_decisions`.

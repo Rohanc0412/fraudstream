@@ -33,10 +33,12 @@ Run `make help` for the full list.
 | `make verify-t23` | Check the label delay, the live metrics and their schedule; needs `make up` |
 | `make verify-t24` | Check the drift injectors on the test fixture |
 | `make verify-t24-stack` | Check replays with drift and their labels; needs `make up` |
-| `make retrain-trigger` | Retrain when a signal is beyond its limit, until stopped with Ctrl+C |
+| `make retrain-trigger` | Retrain and roll out when a signal is beyond its limit, until stopped with Ctrl+C |
 | `make verify-t25` | Check the signals, the cooldown and the data of a retraining |
 | `make verify-t25-stack` | Check 4 clean weeks and a `tactic_shift` with a retraining; needs `make up` |
 | `make verify-t26` | Check the alert rules, the dashboard and an alert after drift; deletes the Grafana volume; needs `make up` |
+| `make rollout` | Roll out the current challenger by hand, for example after an interrupted rollout |
+| `make verify-t27` | Check the rollout: steps, health check and the traffic of a real scorer; needs `make up` |
 | `make load-test` | Measure the capacity of one scorer for 10 minutes and append a row to `docs/results.md` |
 | `make load-test MODE=steady` | The same at 100 events per second, for the latency at normal load |
 | `make load-test MODE=scale-out` | The capacity of 3 scorers; one is left afterwards |
@@ -157,10 +159,28 @@ docker compose exec postgres sh -c \
 ```
 
 A training takes about as long as `make train`. During it, the trigger reads no gauges and Ctrl+C
-takes effect only at the end. If the training passes the promotion gate, the new version becomes
-champion at once. If the training fails, the trigger stops with the error. Its row stays and so
-does the cooldown: delete the row before you start it again, or it waits for 30 simulated days.
+takes effect only at the end. If the training fails, the trigger stops with the error. Its row stays
+and so does the cooldown: delete the row before you start it again, or it waits for 30 simulated days.
 Also delete old rows before you replay the same days again.
+
+If the training passes the promotion gate, the trigger rolls the new version out over 12 simulated
+days. This needs migration 0007 (`make migrate`), `make scorer`, Prometheus and a replay that goes on
+for that long; without new transactions the rollout waits. To see its steps and why it stopped:
+
+```bash
+docker compose exec postgres sh -c \
+  'psql -U "$POSTGRES_USER" -d fraud -c "SELECT * FROM rollout_events ORDER BY id"'
+```
+
+Replay at a speed that the scorer keeps up with, such as `--speed 1000`, not `max`. A scorer with a
+backlog handles the partitions one after the other, so its latest decision can be days ahead of
+transactions that are still waiting, and a step would end before most of its traffic is scored. A
+step must also last for at least a minute of real time, because Prometheus looks every 15 s.
+
+Ctrl+C during a rollout gives all traffic back to the champion. The cooldown then keeps the trigger
+from trying again, so continue with `make rollout`, which starts again with the shadow step. If the
+process is killed instead, the canary stays as it is: set `rollout:canary_pct` to 0 and
+`rollout:shadow` to `off` as described above.
 
 The trigger needs the tag `capture_rate` on the champion, which versions trained before 2026-12-25
 do not have. Run `make train` and move the alias, as described above for the drift reference.
@@ -349,6 +369,13 @@ The services listen on 127.0.0.1 only.
 | Trigger logs `suppressed trigger` | The cooldown is running | None needed; see [Commands](#commands) after a failed training |
 | `DataValidationError`: the months until ... leave empty | Too few released labels for a retraining | Replay more days |
 | `UndefinedTable`: `retrain_triggers` | Migration 0006 has not run | Run `make migrate` |
+| `UndefinedTable`: `rollout_events` | Migration 0007 has not run | Run `make migrate` |
+| Rollout has the result `failed` | See `problems` in its `metrics` | Look the problem up in [Architecture](architecture.md#rollout-pipeline) |
+| Rollout fails with `p99_latency` or `error_rate`, and the value is null | Prometheus has too few scrapes of the step | Replay more slowly, check the target `scorer` |
+| Rollout fails with `too_few_decisions` | The scorer has a backlog, or did not load the challenger | Replay more slowly, read the scorer's log |
+| Rollout does not go on | No new decisions: the replay has ended, or the scorer restarts in a loop | Replay further days, read the scorer's log; Ctrl+C stops the rollout |
+| `ModelRegistryError`: has no challenger that is not champion | Nothing to roll out | None needed |
+| `ConfigurationError` naming `health_check` or `canary_pcts` | Invalid settings | Fix `config/rollout.yaml` |
 | Target `labels` is down | `make labels` is not running, or Docker runs on Linux | Run it; on Linux use `curl` |
 | `live_pr_auc` and `capture_rate` are NaN | No fraud label has been released yet | Replay more than 30 days |
 | `ConfigurationError`: needs `live_performance` values | Invalid settings | Fix `config/monitoring.yaml` |

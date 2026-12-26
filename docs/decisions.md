@@ -1405,8 +1405,10 @@ Analysts will add labels of their own, but the table allowed one label per trans
 ### Consequences
 
 - The metrics describe decisions that are 30 to 60 days old. Drift detection stays the early warning.
-- The window can mix model versions after a promotion or during a canary. The gauges measure the
-  system as a whole, not one version.
+- The window can mix model versions after a promotion or during a canary. `capture_rate` measures the
+  system as a whole. `capture_rate_by_version` (added with ADR-0049) splits it by the version that
+  made the decision, so a new champion is visible next to the old one. Alerts and the retrain
+  trigger still use the overall rate.
 - Declined transactions get chargeback labels too, because the data has a label for everything. In
   reality a declined payment has no chargeback, so its label would have to come from elsewhere.
 - The replayer needs migration 0005, because its `ON CONFLICT` names the new key.
@@ -1511,8 +1513,9 @@ and leaves the capture rate where it was.
 - December fires on `drift_share` every year. This is reported apart from false triggers.
 - `holdout` has fewer than 30 frauds in most categories, so the slice check of the gate is noisier
   than for `make train`.
-- A version that passes the gate becomes champion at once, as with `make train`. There is no shadow
-  or canary phase yet.
+- A version that passes the gate became champion at once, as with `make train`.
+  [ADR-0049](#adr-0049-rollout-in-event-time-with-a-health-check-between-steps) puts a rollout in
+  between.
 - A replay with more than one simulated day per second can hide a value from the trigger. The next
   day's value follows, so a trigger comes late rather than never.
 
@@ -1608,3 +1611,63 @@ components now judge the same gauges, and they must not disagree or both start a
   127.0.0.1. The drift and capture alerts then have no data.
 - The kind cluster has the dashboard, but neither Alertmanager nor the rules, because the pipelines
   do not run there.
+
+## ADR-0049: Rollout in event time, with a health check between steps
+
+### Context
+
+The gate compares models on labelled data that is at least 30 days old. It says nothing about errors
+in the scorer, about latency, or about how many customers a model turns away today. A retrained
+version became champion for all traffic at once.
+
+### Decision
+
+- A retraining that passes the gate sets the alias `challenger`. The trigger then runs
+  `rollout_pipeline`: 3 days of shadow mode, then 10%, 50% and 100% for 3 days each. `make train` still
+  promotes at once, because it has no event time and must work before the first replay.
+- The rollout runs inside the trigger and blocks it. It takes 12 simulated days and the cooldown is
+  30, so no trigger is lost.
+- Decline rates come from Postgres, not from `decisions_total`: the counter has no event time and
+  leaves out shadow mode. Shadow mode stays on during the canary, so the challenger's rate covers
+  every transaction of the window. At 10%, three days have about 700 decisions of its own. With
+  those alone, a model whose true rate is 0.6 percentage points higher, as after `tactic_shift`,
+  would be stopped by chance in about one of eight rollouts.
+- Latency and errors come from the scorer's metrics in Prometheus, which adds up several scorers and
+  survives their restarts. `event_to_decision_seconds` got the label `model_role` for this.
+- The decline limit is the gate's `max_false_decline_rate`, so there is one number for how many more
+  customers may be turned away. Labels arrive too late to tell false declines from caught fraud, so
+  every additional decline counts as if it were false. The gate limits the rate itself, the rollout
+  how far it is above the champion's.
+- Unknown values and fewer than 200 decisions per model stop the rollout. It never goes on
+  unchecked.
+- There is no check at 100%, because the champion decides nothing there. The metrics are stored.
+- `promote` moves the alias, waits for two looks of the scorer at the aliases (60 s of real time) and
+  then sets `canary_pct` to 0. In the other order, the old champion would decide everything until the
+  scorer has loaded the new one.
+- Every other end sets `canary_pct` to 0 and turns shadow mode off, also an error or Ctrl+C.
+
+### Alternatives considered
+
+- A process of its own that watches the alias: the trigger could go on, but two processes would have
+  to agree on who rolls out what.
+- Prefect's own schedules or pauses between the steps: they use real time (ADR-0003).
+- An own limit for the decline rate in `config/rollout.yaml`: the gate could then pass a model that
+  the rollout must always stop, or the other way round.
+- A statistical test instead of fixed limits: says whether a difference is real, not whether it
+  matters, and with 7,000 transactions per step a harmless one is soon real.
+- Longer steps, until the first labels arrive: at least 30 more days in which new fraud gets through.
+
+### Consequences
+
+- A version with a clear gain in caught fraud can fail the decline check only if it declines 1
+  percentage point more of all traffic. With 0.4% fraud, caught fraud explains less than half of that.
+- The end of a step is the time of the latest decision. With a backlog, that is ahead of transactions
+  on other partitions, so replay at a speed that the scorer keeps up with.
+- With a long queue, the p99 of both models is the end of the last bucket, 30 s, and their ratio
+  says nothing.
+- A challenger that raises an error in shadow mode is counted. One that raises only while it decides
+  stops the scorer: event time then stands still, the rollout waits, and `ScorerDown` fires. The
+  shadow step before it uses the same model and features, so this is unlikely.
+- After a kill without a chance to clean up, the canary share stays in Redis.
+- After a failed check the alias `challenger` stays on the rejected version, for a closer look. The
+  next retraining replaces it.

@@ -896,7 +896,7 @@
       "id": 11,
       "type": "timeseries",
       "title": "Live capture rate",
-      "description": "Share of the fraud in recently released labels that was reviewed or declined, and what the champion caught on holdout. Empty while make labels is not running or no fraud label is released.",
+      "description": "Share of the fraud in recently released labels that was reviewed or declined, as a whole and per model version, and what the champion caught on holdout. A version appears once it decided fraud with a released label. Empty while make labels is not running or no fraud label is released.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -991,6 +991,17 @@
           "range": true,
           "expr": "capture_rate_baseline",
           "legendFormat": "champion on holdout"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "expr": "capture_rate_by_version",
+          "legendFormat": "version {{model_version}}"
         }
       ]
     }

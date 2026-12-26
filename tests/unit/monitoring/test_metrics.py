@@ -35,9 +35,11 @@ def test_read_wall_clock_ns_returns_current_time() -> None:
     assert before <= now <= time.time_ns()
 
 
-def read_latency(statistic: str) -> float:
-    """Read the count or sum of the latency histogram."""
-    value = REGISTRY.get_sample_value(f"event_to_decision_seconds_{statistic}")
+def read_latency(statistic: str, model_role: str = "champion") -> float:
+    """Read the count or sum of the latency histogram for one role."""
+    value = REGISTRY.get_sample_value(
+        f"event_to_decision_seconds_{statistic}", {"model_role": model_role}
+    )
     assert value is not None
     return value
 
@@ -48,11 +50,13 @@ def test_observe_decision_latency_records_seconds_since_sending(
 ) -> None:
     monkeypatch.setattr(metrics, "read_wall_clock_ns", lambda: 3_500_000_000)
     count, total = read_latency("count"), read_latency("sum")
+    other_count = read_latency("count", "challenger")
 
-    observe_decision_latency(b"1000000000")
+    observe_decision_latency(b"1000000000", "champion")
 
     assert read_latency("count") == count + 1
     assert read_latency("sum") == pytest.approx(total + 2.5)
+    assert read_latency("count", "challenger") == other_count
 
 
 @pytest.mark.unit
@@ -60,7 +64,7 @@ def test_observe_decision_latency_records_seconds_since_sending(
 def test_observe_decision_latency_invalid_header_records_nothing(sent_at: bytes | None) -> None:
     count = read_latency("count")
 
-    observe_decision_latency(sent_at)
+    observe_decision_latency(sent_at, "champion")
 
     assert read_latency("count") == count
 
@@ -131,7 +135,7 @@ def test_export_drift_unknown_values_replace_older_ones() -> None:
 
 @pytest.mark.unit
 def test_serve_label_metrics_answers_with_exported_values(tmp_path: Path) -> None:
-    metrics.export_live_performance(0.75, 0.5, 0.9, 1234.5, 10, 4, NOW)
+    metrics.export_live_performance(0.75, 0.5, 0.9, {"3": 0.25, "4": 1.0}, 1234.5, 10, 4, NOW)
 
     body = fetch_from_free_port(metrics.serve_label_metrics, "label_port", tmp_path)
 
@@ -139,6 +143,8 @@ def test_serve_label_metrics_answers_with_exported_values(tmp_path: Path) -> Non
     assert values == [
         "live_pr_auc 0.75",
         "capture_rate 0.5",
+        'capture_rate_by_version{model_version="3"} 0.25',
+        'capture_rate_by_version{model_version="4"} 1.0',
         "capture_rate_baseline 0.9",
         "fraud_dollars_caught 1234.5",
         "labels_released 10.0",
@@ -149,9 +155,9 @@ def test_serve_label_metrics_answers_with_exported_values(tmp_path: Path) -> Non
 
 @pytest.mark.unit
 def test_export_live_performance_unknown_values_replace_older_ones() -> None:
-    metrics.export_live_performance(0.75, 0.5, 0.9, 1234.5, 10, 4, NOW)
+    metrics.export_live_performance(0.75, 0.5, 0.9, {"3": 0.25}, 1234.5, 10, 4, NOW)
 
-    metrics.export_live_performance(None, None, None, 0, 0, 0, NOW)
+    metrics.export_live_performance(None, None, None, {}, 0, 0, 0, NOW)
 
     values = {
         name: metrics.LABEL_REGISTRY.get_sample_value(name)
@@ -170,6 +176,10 @@ def test_export_live_performance_unknown_values_replace_older_ones() -> None:
         },
         nan_ok=True,
     )
+    by_version = metrics.LABEL_REGISTRY.get_sample_value(
+        "capture_rate_by_version", {"model_version": "3"}
+    )
+    assert by_version is None
 
 
 @pytest.mark.unit
@@ -197,7 +207,7 @@ def test_latency_buckets_run_from_5_ms_to_30_s() -> None:
         float(sample.labels["le"])
         for metric in metrics.EVENT_TO_DECISION_SECONDS.collect()
         for sample in metric.samples
-        if sample.name.endswith("_bucket")
+        if sample.name.endswith("_bucket") and sample.labels["model_role"] == "challenger"
     ]
 
     up_to_100_ms = [0.005, 0.01, 0.015, 0.02, 0.025, 0.03, 0.04, 0.05, 0.075, 0.1]

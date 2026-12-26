@@ -14,7 +14,7 @@ from fraudstream.exceptions import ConfigurationError, DataValidationError
 from fraudstream.features.batch_feature_builder import compute_feature_table
 from fraudstream.features.feature_engineering import select_model_inputs
 from fraudstream.pipelines import training_pipeline as pipeline
-from fraudstream.registry.model_aliases import CHAMPION, ModelAliases
+from fraudstream.registry.model_aliases import CHALLENGER, CHAMPION, ModelAliases
 from fraudstream.registry.model_loader import LoadedModel, score
 from fraudstream.training import promotion_gate
 from fraudstream.training.promotion_gate import gate, load_gate_config
@@ -115,6 +115,31 @@ def test_gate_and_promote_moves_champion_only_after_pass(
     assert ModelAliases(offline_client, name).get(CHAMPION) == expected_champion
     assert run_tags["gate_result"] == expected_result
     assert run_tags["gate_reasons"] == ",".join(reasons)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("challenger", "expected"), [("good", "2"), ("small_sample", None)])
+def test_gate_and_promote_before_rollout_sets_only_challenger(
+    models: dict[str, LoadedModel],
+    splits: dict[str, pd.DataFrame],
+    offline_client: MlflowClient,
+    challenger: str,
+    expected: str | None,
+) -> None:
+    name = f"rollout-{challenger}"
+    with mlflow.start_run():
+        for key in ("small_sample", challenger):
+            tags = {
+                "decline_threshold": str(models[key].decline_threshold),
+                "review_threshold": str(models[key].review_threshold),
+            }
+            version = pipeline.register.fn(models[key].booster, name, tags)
+            pipeline.gate_and_promote.fn(
+                offline_client, name, version, splits["holdout"], should_roll_out=True
+            )
+
+    aliases = ModelAliases(offline_client, name)
+    assert (aliases.get(CHAMPION), aliases.get(CHALLENGER)) == ("1", expected)
 
 
 @pytest.fixture

@@ -14,11 +14,11 @@ KAGGLE := uv run kaggle
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
 	lint-workflows lint-dockerfiles scan-secrets audit-packages \
-	train train-smoke train-fixture topics migrate scorer api drift labels retrain-trigger load-test load-test-api fixture-table kind-up kind-down \
+	train train-smoke train-fixture topics migrate scorer api drift labels retrain-trigger rollout load-test load-test-api fixture-table kind-up kind-down \
 	verify verify-stack verify-compose verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
-	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26
+	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26 verify-t27
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -105,9 +105,12 @@ drift: ## Check each week of decisions for drift until stopped (needs make up, m
 labels: ## Measure the live model every simulated day until stopped (needs make up and migrate)
 	uv run python -m fraudstream.pipelines.label_pipeline
 
+rollout: ## Roll out the current challenger by hand (needs make scorer and a running replay)
+	uv run python -m fraudstream.pipelines.rollout_pipeline
+
 # MLflow prints an emoji, as in the training targets below.
 retrain-trigger: export PYTHONUTF8 := 1
-retrain-trigger: ## Retrain when the live system has drifted, until stopped (needs make drift and make labels)
+retrain-trigger: ## Retrain and roll out when the live system has drifted, until stopped (needs make drift and make labels)
 	uv run python -m fraudstream.monitoring.retrain_trigger
 
 MODE := capacity
@@ -167,7 +170,7 @@ verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify
 
 verify-stack: verify-compose verify-t19 ## Run every check that needs running services
 
-verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
+verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 verify-t27 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -307,3 +310,10 @@ verify-t26: ## Verify the alert rules and the dashboard; deletes the Grafana vol
 	uv run pytest -q -m integration tests/integration/test_prometheus_metrics.py -k grafana
 	uv run pytest -q -m integration tests/integration/test_alert_rules.py
 	uv run pytest -q -m integration tests/integration/test_retrain_trigger.py -k alert
+
+verify-t27: ## Verify the rollout: its steps, health check and a real scorer's traffic (needs make up)
+	uv run pytest -q tests/unit/pipelines/test_rollout_pipeline.py \
+		tests/unit/monitoring/test_rollout_health.py tests/unit/serving/test_model_router.py \
+		tests/unit/pipelines/test_label_pipeline.py tests/unit/monitoring/test_label_join.py
+	docker compose build scorer
+	uv run pytest -q -m integration tests/integration/test_rollout_pipeline.py
