@@ -1724,3 +1724,36 @@ rollback, because the promotion gate keeps bad models out.
   decides the transaction that stopped it.
 - `rollbacks_total` starts at 0 with each process. The history is in `rollout_events`.
 - A demo leaves the alias `challenger` on the bad version, as after every rollback.
+
+## ADR-0051: A slower challenger fails only above a ratio and an increase
+
+### Context
+
+The health check of a rollout (ADR-0049) stopped a challenger whose p99 latency was more than 1.5 times
+the champion's. In CI this stopped a healthy one: 27.4 ms against 14.6 ms. At a share of 10% the
+challenger had 251 decisions, so its p99 depended on the slowest two or three. A brief pause of
+the machine is the likely cause, which was not proven.
+
+### Decision
+
+- The challenger fails only if its p99 is more than 1.5 times the champion's **and** more than 50 ms
+  above it (`health_check.min_p99_increase_seconds`).
+- 50 ms is about the champion's whole p99 at a steady load (43 ms), and twice the widest histogram
+  bucket below 100 ms. A smaller difference can come from interpolation and a few slow decisions.
+- Above a champion's p99 of 100 ms, the ratio alone decides, as before.
+
+### Alternatives considered
+
+- A higher ratio: would hide a real slowdown when both models are slow, and small values would still
+  be noise.
+- More decisions before the p99 counts: three days at 10% have about 700 decisions of the
+  challenger, so its p99 would still depend on about seven of them.
+- A fixed limit for the challenger's p99: a backlog raises the p99 of both models, and would then
+  stop a good one.
+- Repeating the test in CI: a real rollout would keep the problem.
+
+### Consequences
+
+- A challenger that is up to 50 ms slower at p99 passes, even if that is several times the champion's.
+- With few decisions, a pause of more than 50 ms can still stop a good challenger. That costs a
+  rollout, not customers.

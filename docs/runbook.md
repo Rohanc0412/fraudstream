@@ -394,6 +394,7 @@ The services listen on 127.0.0.1 only.
 | `UndefinedColumn`: `reason` of `rollout_events` | Migration 0008 has not run | Run `make migrate` |
 | Rollout has the result `failed` | See `problems` in its `metrics` | Look the problem up in [Architecture](architecture.md#rollout-pipeline) |
 | Rollout fails with `p99_latency` or `error_rate`, and the value is null | Prometheus has too few scrapes of the step | Replay more slowly, check the target `scorer` |
+| Rollout fails with `p99_latency`, and both values are set | The challenger is slower than both latency limits allow | Compare the two p99s in `metrics`; if both models are slow, look at the consumer lag |
 | Rollout fails with `too_few_decisions` | The scorer has a backlog, or did not load the challenger | Replay more slowly, read the scorer's log |
 | Rollout does not go on in the shadow step | No new decisions: the replay has ended, or the scorer is down | Replay further days, read the scorer's log; Ctrl+C stops the rollout |
 | Rollout is rolled back with `scorer_stalled` | The challenger crashes the scorer, the replay has ended or replays days that are scored already, or the scorer has a long backlog | Read the scorer's log, then `make rollout` with a replay of later days |

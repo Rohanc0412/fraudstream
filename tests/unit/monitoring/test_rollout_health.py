@@ -25,6 +25,8 @@ LIMITS = load_health_limits()
 START = datetime(2020, 9, 2, tzinfo=UTC)
 WINDOW = StepWindow(START, START + timedelta(days=3), 90)
 HEALTHY = StepMetrics(9_000, 1_000, 0.1, 10_000, 0.004, 0.006, 0.04, 0.042, 0.0)
+# At the champion's p99 of 40 ms, the increase is the limit that counts, not the ratio.
+SLOWEST_P99 = 0.04 + LIMITS.min_p99_increase_seconds
 
 
 def measure(
@@ -81,7 +83,7 @@ def test_find_problems_healthy_step_has_none() -> None:
         ({"champion_count": LIMITS.min_decisions - 1}, "too_few_decisions"),
         ({"challenger_error_rate": LIMITS.max_error_rate * 1.01}, "error_rate"),
         ({"challenger_error_rate": None}, "error_rate"),
-        ({"challenger_p99_seconds": 0.04 * LIMITS.max_p99_ratio * 1.01}, "p99_latency"),
+        ({"challenger_p99_seconds": SLOWEST_P99 * 1.01}, "p99_latency"),
         ({"challenger_p99_seconds": None}, "p99_latency"),
         ({"champion_p99_seconds": None}, "p99_latency"),
         ({"challenger_decline_rate": 0.004 + LIMITS.max_decline_increase * 1.01}, "decline_rate"),
@@ -98,12 +100,30 @@ def test_find_problems_values_at_limits_pass() -> None:
     metrics = HEALTHY._replace(
         challenger_count=LIMITS.min_decisions,
         challenger_error_rate=LIMITS.max_error_rate,
-        challenger_p99_seconds=0.04 * LIMITS.max_p99_ratio,
+        challenger_p99_seconds=SLOWEST_P99,
         champion_decline_rate=0.0,
         challenger_decline_rate=LIMITS.max_decline_increase,
     )
 
     assert find_problems(metrics, LIMITS, canary_pct=10) == []
+
+
+def test_find_problems_large_ratio_of_small_latencies_passes() -> None:
+    # Measured in CI with a healthy challenger: 1.9 times the champion's p99, but only 13 ms more.
+    metrics = HEALTHY._replace(champion_p99_seconds=0.0146, challenger_p99_seconds=0.0274)
+
+    assert find_problems(metrics, LIMITS, canary_pct=10) == []
+
+
+@pytest.mark.parametrize(("ratio", "problems"), [(0.99, []), (1.01, ["p99_latency"])])
+def test_find_problems_large_latencies_are_limited_by_ratio(
+    ratio: float, problems: list[str]
+) -> None:
+    metrics = HEALTHY._replace(
+        champion_p99_seconds=1.0, challenger_p99_seconds=LIMITS.max_p99_ratio * ratio
+    )
+
+    assert find_problems(metrics, LIMITS, canary_pct=10) == problems
 
 
 def test_find_problems_fewer_declines_than_champion_pass() -> None:
@@ -132,9 +152,10 @@ def test_load_health_limits_decline_limit_is_the_one_of_the_gate(
 @pytest.mark.parametrize(
     "values",
     [
-        "max_p99_ratio: 0, max_error_rate: 0, min_decisions: 1",
-        "max_p99_ratio: 1.5, max_error_rate: 1, min_decisions: 1",
-        "max_p99_ratio: 1.5, max_error_rate: 0, min_decisions: 0",
+        "max_p99_ratio: 0, min_p99_increase_seconds: 0, max_error_rate: 0, min_decisions: 1",
+        "max_p99_ratio: 1.5, min_p99_increase_seconds: -1, max_error_rate: 0, min_decisions: 1",
+        "max_p99_ratio: 1.5, min_p99_increase_seconds: 0, max_error_rate: 1, min_decisions: 1",
+        "max_p99_ratio: 1.5, min_p99_increase_seconds: 0, max_error_rate: 0, min_decisions: 0",
     ],
 )
 def test_load_health_limits_invalid_value_raises(tmp_path: Path, values: str) -> None:
