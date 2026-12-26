@@ -15,7 +15,12 @@ from fraudstream.exceptions import ConfigurationError
 from fraudstream.monitoring import retrain_trigger
 from fraudstream.monitoring.alert_webhook import load_webhook_port
 from fraudstream.monitoring.drift_detector import load_drift_config
-from fraudstream.monitoring.metrics import DRIFT_PORT, LABEL_PORT, MONITORING_CONFIG_PATH
+from fraudstream.monitoring.metrics import (
+    DRIFT_PORT,
+    LABEL_PORT,
+    MONITORING_CONFIG_PATH,
+    TRIGGER_PORT,
+)
 from fraudstream.monitoring.retrain_trigger import (
     INSERT_TRIGGER,
     SELECT_LATEST_TRIGGER,
@@ -256,6 +261,8 @@ def test_main_retrains_watched_model_until_stopped(
     monkeypatch.setattr(retrain_trigger, "sim_clock", SimClock())
     serve = Mock()
     monkeypatch.setattr(retrain_trigger, "serve_alert_webhook", serve)
+    serve_metrics = Mock()
+    monkeypatch.setattr(retrain_trigger, "serve_rollout_metrics", serve_metrics)
     monkeypatch.setattr(retrain_trigger, "training_pipeline", flow)
     monkeypatch.setattr(retrain_trigger.signal, "signal", handlers.__setitem__)
     monkeypatch.setattr(GaugeReader, "read", lambda _: make_gauges(capture_rate=0.1))
@@ -264,5 +271,6 @@ def test_main_retrains_watched_model_until_stopped(
 
     flow.assert_called_once_with(model_name="other", now=START)
     serve.assert_called_once_with(load_webhook_port())
+    serve_metrics.assert_called_once_with(TRIGGER_PORT)
     assert len(connection.rows) == 1
     assert set(handlers) == {signal.SIGTERM, signal.SIGINT}

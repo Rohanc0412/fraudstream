@@ -1,9 +1,10 @@
 """Measurements of the running system: the only home of metrics.
 
-The scoring consumer counts its work here, the drift and label pipelines set their gauges, and
-Prometheus collects the numbers of each over HTTP. The module also holds the one wall-clock read
-that the pipeline stages may use. The replayer stamps each message with it, so that the time from
-sending to decision can be measured. Everything else runs on event time.
+The scoring consumer counts its work here, the drift and label pipelines set their gauges, the
+rollout pipeline counts its rollbacks, and Prometheus collects the numbers of each over HTTP. The
+module also holds the one wall-clock read that the pipeline stages may use. The replayer stamps each
+message with it, so that the time from sending to decision can be measured. The rollout pipeline
+also notices with it that event time stands still. Everything else runs on event time.
 """
 
 import json
@@ -38,11 +39,26 @@ PIPELINE_HOST = "127.0.0.1"
 FETCH_TIMEOUT_SECONDS = 5
 DRIFT_PORT = "drift_port"
 LABEL_PORT = "label_port"
+TRIGGER_PORT = "trigger_port"
+ROLLOUT_PORT = "rollout_port"
 
 # Values of the label kind of SCORING_ERRORS.
 SHADOW_SCORING = "shadow_scoring"
 CHALLENGER_LOAD = "challenger_load"
 MODEL_REFRESH = "model_refresh"
+
+# Values of the label reason of ROLLBACKS. The first four are the problems of the health check.
+TOO_FEW_DECISIONS = "too_few_decisions"
+ERROR_RATE = "error_rate"
+P99_LATENCY = "p99_latency"
+DECLINE_RATE = "decline_rate"
+SCORER_STALLED = "scorer_stalled"
+PIPELINE_ERROR = "pipeline_error"
+GATE_BYPASSED = "gate_bypassed"
+ROLLBACK_REASONS = (
+    *(TOO_FEW_DECISIONS, ERROR_RATE, P99_LATENCY, DECLINE_RATE),
+    *(SCORER_STALLED, PIPELINE_ERROR, GATE_BYPASSED),
+)
 
 EVENT_TO_DECISION_SECONDS = Histogram(
     "event_to_decision_seconds",
@@ -82,6 +98,7 @@ CANARY_PCT = Gauge(
 # gauges that only another one sets.
 DRIFT_REGISTRY = CollectorRegistry()
 LABEL_REGISTRY = CollectorRegistry()
+ROLLOUT_REGISTRY = CollectorRegistry()
 DRIFT_SHARE = Gauge(
     "drift_share",
     "Share of the features that drifted in the latest window; NaN if unknown.",
@@ -144,6 +161,12 @@ LIVE_MEASURED_AT = Gauge(
     "Event time of the latest live metrics, in Unix seconds; NaN before the first ones.",
     registry=LABEL_REGISTRY,
 )
+ROLLBACKS = Counter(
+    "rollbacks_total",
+    "Rollouts that gave all traffic back to the champion without being told to stop.",
+    ["reason"],
+    registry=ROLLOUT_REGISTRY,
+)
 # Gauges start at 0, which would read as a measured value before the first run.
 for _gauge in (
     *(CANARY_PCT, DRIFT_SHARE, SCORE_PSI, DRIFT_MEASURED_AT, LIVE_MEASURED_AT, LIVE_PR_AUC),
@@ -153,13 +176,15 @@ for _gauge in (
 # Starts every kind at 0, or Prometheus would miss the increase from nothing to the first error.
 for _kind in (SHADOW_SCORING, CHALLENGER_LOAD, MODEL_REFRESH):
     SCORING_ERRORS.labels(_kind)
-# The same for the first decision of each role.
+# The same for the first rollback and the first decision of each role.
+for _reason in ROLLBACK_REASONS:
+    ROLLBACKS.labels(_reason)
 for _role in get_args(ModelRole.__value__):
     EVENT_TO_DECISION_SECONDS.labels(_role)
 
 
 def read_wall_clock_ns() -> int:
-    """Read the real time, for latency only.
+    """Read the real time, for latency and for noticing that event time stands still.
 
     Returns:
         Nanoseconds since 1970-01-01 00:00 UTC.
@@ -278,6 +303,29 @@ def serve_label_metrics(path: Path = MONITORING_CONFIG_PATH) -> None:
         OSError: If the port is in use.
     """
     _serve_on_host(LABEL_PORT, path, LABEL_REGISTRY)
+
+
+def serve_rollout_metrics(port_name: str, path: Path = MONITORING_CONFIG_PATH) -> None:
+    """Serve the number of rollbacks at /metrics from a background thread.
+
+    Args:
+        port_name: TRIGGER_PORT or ROLLOUT_PORT. They differ, so that a rollout can be started by
+            hand while the retrain trigger runs.
+        path: YAML file with ``metrics`` and that port.
+
+    Raises:
+        OSError: If the port is in use.
+    """
+    _serve_on_host(port_name, path, ROLLOUT_REGISTRY)
+
+
+def wait_for_last_scrape(path: Path = MONITORING_CONFIG_PATH) -> None:
+    """Give Prometheus the time to read the metrics of a process that is about to exit.
+
+    Args:
+        path: YAML file with ``metrics.last_scrape_seconds``.
+    """
+    time.sleep(yaml.safe_load(path.read_text(encoding="utf-8"))["metrics"]["last_scrape_seconds"])
 
 
 def fetch_pipeline_gauges(port_name: str, path: Path = MONITORING_CONFIG_PATH) -> dict[str, float]:

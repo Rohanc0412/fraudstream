@@ -1,16 +1,18 @@
-"""Integration test: a rollout moves the traffic of a running scorer from one version to the next.
+"""Integration tests: a rollout moves the traffic of a running scorer, and a rollback returns it.
 
 The rollout flow runs with the real Redis, Postgres and MLflow, and with a Prometheus that scrapes
 only the scorer of this test. The rollout keys are in the Redis database that other tests share, so
 do not run it together with tests/integration/test_scoring_consumer.py.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
+from pathlib import Path
 from threading import Event
 from uuid import uuid4
 
+import mlflow
 import pandas as pd
 import pytest
 from prefect.testing.utilities import prefect_test_harness
@@ -19,8 +21,11 @@ from fraudstream.clients.kafka import create_kafka_producer
 from fraudstream.clients.mlflow import create_selected_store_client
 from fraudstream.clients.postgres import create_postgres_connection
 from fraudstream.clients.redis import create_redis_client
+from fraudstream.features.batch_feature_builder import compute_feature_table
+from fraudstream.monitoring import metrics
 from fraudstream.pipelines import rollout_pipeline as pipeline
 from fraudstream.pipelines.rollout_pipeline import load_rollout_config
+from fraudstream.pipelines.training_pipeline import register
 from fraudstream.registry.model_aliases import CHALLENGER, CHAMPION, ModelAliases
 from fraudstream.serving.model_router import (
     CANARY_PCT_KEY,
@@ -30,11 +35,14 @@ from fraudstream.serving.model_router import (
 )
 from fraudstream.settings import Settings
 from fraudstream.sim_clock import SimClock
+from fraudstream.simulation import bad_challenger
 from fraudstream.streaming.topics import TRANSACTIONS
 from fraudstream.streaming.transaction_replayer import assign_new_ids, build_events, publish_events
+from fraudstream.training.train_baseline import fit_model
 from tests.fixtures.isolated_scorer import (
     REDIS_TEST_DATABASE,
     Scorer,
+    run_docker,
     send,
     start_scorer,
     wait_until,
@@ -53,6 +61,7 @@ TOLERANCE = 0.02
 EVENTS_PER_SECOND = 100
 # Real scorers look at the aliases every 30 s. Here, scorer and flow both use this interval.
 ALIAS_POLL_SECONDS = 2
+STALL_TIMEOUT_SECONDS = 10
 FAST_POLLING_SCORER = f"""
 from fraudstream.streaming import scoring_consumer
 config = scoring_consumer.load_model_config()._replace(alias_poll_seconds={ALIAS_POLL_SECONDS})
@@ -125,6 +134,7 @@ def rollout_settings(
     monkeypatch.setattr(pipeline, "load_rollout_config", lambda: CONFIG._replace(poll_seconds=0.5))
     model_config = pipeline.load_model_config()._replace(alias_poll_seconds=ALIAS_POLL_SECONDS)
     monkeypatch.setattr(pipeline, "load_model_config", lambda: model_config)
+    metrics.ROLLBACKS.clear()
     settings = Settings()
     yield settings
     with create_redis_client(settings) as client:
@@ -141,7 +151,10 @@ def send_steadily(scorer: Scorer, transactions: pd.DataFrame) -> None:
 
 
 def send_when_step_starts(
-    scorer: Scorer, parts: dict[int | str, pd.DataFrame], is_over: Event
+    scorer: Scorer,
+    parts: dict[int | str, pd.DataFrame],
+    is_over: Event,
+    pcts: Iterable[int] = tuple(STEP_ROWS),
 ) -> None:
     """Send the traffic of each step once the flow has started it, until the rollout is over.
 
@@ -159,7 +172,7 @@ def send_when_step_starts(
             ).fetchone()
         return row is not None
 
-    for pct in STEP_ROWS:
+    for pct in pcts:
         wait_until(
             lambda pct=pct: is_over.is_set() or has_started(pct), f"start of the step with {pct}%"
         )
@@ -223,3 +236,129 @@ def test_rollout_shifts_traffic_step_by_step_and_promotes(
     after = decisions[decisions["ts"] > parts[100]["ts"].max()]
     assert len(after) == LAST_ROWS
     assert set(after["model_version"]) == {"2"}
+
+
+def read_history(settings: Settings) -> list[tuple[str, int, str, str | None]]:
+    """Step, share, result and reason of every change."""
+    with create_postgres_connection(settings) as connection:
+        return connection.execute(
+            "SELECT step, pct, result, reason FROM rollout_events ORDER BY id"
+        ).fetchall()
+
+
+def read_roles(settings: Settings, start: datetime) -> list[str]:
+    """Roles that decided the transactions after a time, in event time."""
+    with create_postgres_connection(settings) as connection:
+        rows = connection.execute(
+            "SELECT model_role FROM decisions WHERE ts > %s", (start,)
+        ).fetchall()
+    return [role for (role,) in rows]
+
+
+def test_forced_bad_challenger_is_rolled_back_at_ten_percent(
+    scorer: Scorer,
+    rollout_settings: Settings,
+    transactions: pd.DataFrame,
+    model_name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parts = split_into_steps(transactions)
+    # The demo has no shadow step, so its days pass before the rollout.
+    send(scorer, pd.concat([parts["before"], parts[0]]))
+    scorer.wait_until_idle()
+    aliases = ModelAliases(create_selected_store_client(), model_name)
+    champion = aliases.get(CHAMPION)
+    # The run belongs to the experiment of the test, and the port is free while a demo runs.
+    model_config = pipeline.load_model_config()._replace(experiment_name=model_name)
+    monkeypatch.setattr(bad_challenger, "load_model_config", lambda: model_config)
+    port_path = tmp_path / "monitoring.yaml"
+    port_path.write_text("metrics: { rollout_port: 0, last_scrape_seconds: 0 }", encoding="utf-8")
+    monkeypatch.setattr(
+        pipeline,
+        "serve_rollout_metrics",
+        lambda name: metrics.serve_rollout_metrics(name, port_path),
+    )
+    monkeypatch.setattr(
+        pipeline, "wait_for_last_scrape", lambda: metrics.wait_for_last_scrape(port_path)
+    )
+
+    is_over = Event()
+    with prefect_test_harness(), ThreadPoolExecutor(1) as executor:
+        sending = executor.submit(send_when_step_starts, scorer, parts, is_over, [10])
+        try:
+            bad_challenger.main(["--config", "config/demo.yaml", "--model-name", model_name])
+        finally:
+            is_over.set()
+        sending.result()
+    send(scorer, parts["after"])
+    scorer.wait_until_idle()
+
+    assert read_history(scorer.settings) == [
+        ("canary", 10, "started", None),
+        ("canary", 10, "failed", None),
+        ("stop", 0, "rolled_back", "decline_rate"),
+    ]
+    challenger = aliases.get(CHALLENGER)
+    assert aliases.get(CHAMPION) == champion
+    assert challenger is not None
+    assert int(challenger) > 2
+    with create_redis_client(rollout_settings) as client:
+        assert read_rollout_controls(client) == (0, False)
+    assert metrics.ROLLBACKS.labels("decline_rate")._value.get() == 1
+    during = read_roles(scorer.settings, parts[0]["ts"].max())
+    assert CHALLENGER in during
+    # The scorer reads the controls every 100 transactions, so the change is late by up to 99.
+    after = read_roles(scorer.settings, parts["after"]["ts"].iloc[99])
+    assert set(after) == {CHAMPION}
+
+
+def test_challenger_that_crashes_the_scorer_is_rolled_back_as_stalled(
+    scorer: Scorer,
+    rollout_settings: Settings,
+    transactions: pd.DataFrame,
+    model_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parts = split_into_steps(transactions)
+    send(scorer, parts["before"])
+    scorer.wait_until_idle()
+    aliases = ModelAliases(create_selected_store_client(), model_name)
+    champion = aliases.get(CHAMPION)
+    # It loads, but cannot score: it was trained on one column only.
+    rows = compute_feature_table(transactions.head(1_000))
+    booster = fit_model(rows[["amt"]], rows["is_fraud"], {"num_boost_round": 1})
+    experiment = create_selected_store_client().get_experiment_by_name(model_name)
+    assert experiment is not None
+    with mlflow.start_run(experiment_id=experiment.experiment_id):
+        tags = {"decline_threshold": "0.5", "review_threshold": "0.1"}
+        aliases.set_challenger(register.fn(booster, model_name, tags))
+    config = CONFIG._replace(poll_seconds=0.5, stall_timeout_seconds=STALL_TIMEOUT_SECONDS)
+    monkeypatch.setattr(pipeline, "load_rollout_config", lambda: config)
+    Event().wait(2 * ALIAS_POLL_SECONDS)  # Until the scorer has loaded it.
+
+    with prefect_test_harness(), ThreadPoolExecutor(1) as executor:
+        # The demo mode, because the shadow step would find the errors.
+        rollout = executor.submit(pipeline.rollout_pipeline, model_name, None, True)
+        wait_until(lambda: bool(read_history(scorer.settings)), "start of the canary")
+        send(scorer, parts[0])
+        is_promoted = rollout.result()
+    is_running_after_crash = scorer.inspect("{{.State.Running}}")
+    # Docker Compose restarts the real scorer by itself; a container of a test stays down.
+    run_docker("start", scorer.container)
+    scorer.wait_until_healthy()
+    scorer.wait_until_idle()
+
+    assert not is_promoted
+    assert is_running_after_crash == "false"
+    assert read_history(scorer.settings) == [
+        ("canary", 10, "started", None),
+        ("stop", 0, "rolled_back", "scorer_stalled"),
+    ]
+    assert aliases.get(CHAMPION) == champion
+    with create_redis_client(rollout_settings) as client:
+        assert read_rollout_controls(client) == (0, False)
+    assert metrics.ROLLBACKS.labels("scorer_stalled")._value.get() == 1
+    # The transaction that crashed the scorer is decided too, now by the champion.
+    assert scorer.count_decisions()[0] == WARM_UP_ROWS + STEP_ROWS[0]
+    assert set(read_roles(scorer.settings, transactions["ts"].min())) == {CHAMPION}

@@ -14,7 +14,15 @@ import psycopg
 import yaml
 
 from fraudstream.exceptions import ConfigurationError
-from fraudstream.monitoring.metrics import CHALLENGER_LOAD, SHADOW_SCORING, query_prometheus
+from fraudstream.monitoring.metrics import (
+    CHALLENGER_LOAD,
+    DECLINE_RATE,
+    ERROR_RATE,
+    P99_LATENCY,
+    SHADOW_SCORING,
+    TOO_FEW_DECISIONS,
+    query_prometheus,
+)
 from fraudstream.registry.model_aliases import CHALLENGER, CHAMPION
 from fraudstream.serving.model_router import ROLLOUT_CONFIG_PATH
 from fraudstream.training.promotion_gate import load_gate_config
@@ -32,7 +40,7 @@ COUNT_SHADOW = """
     FROM shadow_scores
     WHERE ts > %s AND ts <= %s AND model_version = %s
 """
-P99_LATENCY = (
+P99_QUERY = (
     "histogram_quantile(0.99, sum by (le) "
     '(increase(event_to_decision_seconds_bucket{{model_role="{role}"}}[{seconds}s])))'
 )
@@ -154,7 +162,7 @@ def measure_step(
 
     seconds = window.elapsed_seconds
     champion_p99, challenger_p99 = (
-        query_prometheus(prometheus_url, P99_LATENCY.format(role=role, seconds=seconds))
+        query_prometheus(prometheus_url, P99_QUERY.format(role=role, seconds=seconds))
         for role in (CHAMPION, CHALLENGER)
     )
     errors = query_prometheus(prometheus_url, CHALLENGER_ERRORS.format(seconds=seconds))
@@ -188,17 +196,17 @@ def find_problems(metrics: StepMetrics, limits: HealthLimits, canary_pct: int) -
     challenger_count = metrics.scored_count if canary_pct == 0 else metrics.challenger_count
     is_enough = min(metrics.champion_count, challenger_count) >= limits.min_decisions
     is_healthy = {
-        "too_few_decisions": is_enough,
-        "error_rate": metrics.challenger_error_rate is not None
+        TOO_FEW_DECISIONS: is_enough,
+        ERROR_RATE: metrics.challenger_error_rate is not None
         and metrics.challenger_error_rate <= limits.max_error_rate,
-        "p99_latency": canary_pct == 0
+        P99_LATENCY: canary_pct == 0
         or (
             metrics.champion_p99_seconds is not None
             and metrics.challenger_p99_seconds is not None
             and metrics.challenger_p99_seconds
             <= limits.max_p99_ratio * metrics.champion_p99_seconds
         ),
-        "decline_rate": metrics.champion_decline_rate is not None
+        DECLINE_RATE: metrics.champion_decline_rate is not None
         and metrics.challenger_decline_rate is not None
         and metrics.challenger_decline_rate - metrics.champion_decline_rate
         <= limits.max_decline_increase,

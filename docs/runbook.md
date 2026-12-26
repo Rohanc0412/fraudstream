@@ -39,6 +39,9 @@ Run `make help` for the full list.
 | `make verify-t26` | Check the alert rules, the dashboard and an alert after drift; deletes the Grafana volume; needs `make up` |
 | `make rollout` | Roll out the current challenger by hand, for example after an interrupted rollout |
 | `make verify-t27` | Check the rollout: steps, health check and the traffic of a real scorer; needs `make up` |
+| `make force-bad-challenger` | Demo: roll out a bad model that is rolled back at 10%; needs `make scorer` and a running replay |
+| `make verify-t28` | Check the reasons for a rollback, the timeout and the bad challenger |
+| `make verify-t28-stack` | Check the rollback of a bad and of a crashing challenger on a real scorer; needs `make up` |
 | `make load-test` | Measure the capacity of one scorer for 10 minutes and append a row to `docs/results.md` |
 | `make load-test MODE=steady` | The same at 100 events per second, for the latency at normal load |
 | `make load-test MODE=scale-out` | The capacity of 3 scorers; one is left afterwards |
@@ -164,8 +167,9 @@ and so does the cooldown: delete the row before you start it again, or it waits 
 Also delete old rows before you replay the same days again.
 
 If the training passes the promotion gate, the trigger rolls the new version out over 12 simulated
-days. This needs migration 0007 (`make migrate`), `make scorer`, Prometheus and a replay that goes on
-for that long; without new transactions the rollout waits. To see its steps and why it stopped:
+days. This needs migrations 0007 and 0008 (`make migrate`), `make scorer`, Prometheus and a replay that
+goes on for that long. If event time stands still for 120 s in a canary step, the rollout is rolled
+back, also if you only paused the replay. To see its steps and, in `reason`, why it was rolled back:
 
 ```bash
 docker compose exec postgres sh -c \
@@ -174,13 +178,28 @@ docker compose exec postgres sh -c \
 
 Replay at a speed that the scorer keeps up with, such as `--speed 1000`, not `max`. A scorer with a
 backlog handles the partitions one after the other, so its latest decision can be days ahead of
-transactions that are still waiting, and a step would end before most of its traffic is scored. A
+transactions that are still waiting, and a step would end before most of its traffic is scored. Event
+time then also stands still until the scorer has caught up on the other partitions. A
 step must also last for at least a minute of real time, because Prometheus looks every 15 s.
 
 Ctrl+C during a rollout gives all traffic back to the champion. The cooldown then keeps the trigger
 from trying again, so continue with `make rollout`, which starts again with the shadow step. If the
 process is killed instead, the canary stays as it is: set `rollout:canary_pct` to 0 and
 `rollout:shadow` to `off` as described above.
+
+To show a rollback, start a replay of days that have not been scored yet, at `--speed 1000` or
+slower, and run `make force-bad-challenger` in another terminal. After about 1 minute, in which the
+scorer loads the bad model, 10% of the transactions go to it. Three simulated days later the rollout
+is rolled back with the reason `decline_rate`: at speed 1000, that is after 4 to 5 minutes. **The bad
+model really decides those transactions**, so use it on the local stack only. It replaces the version
+behind the alias `challenger`; the log entry `forced challenger without the promotion gate` names the
+old one as `replaced_version`. The alias then stays on the bad version. `make rollout` refuses it, and
+the next retraining that passes the gate replaces it.
+
+The number of rollbacks is `rollbacks_total` at <http://127.0.0.1:9090>. It comes from port 8006 for
+the retrain trigger and from port 8007 for `make rollout` and `make force-bad-challenger`
+(`metrics.trigger_port` and `metrics.rollout_port` in `config/monitoring.yaml`); what is said above
+about port 8003 applies to them too. The table `rollout_events` has the full history.
 
 The trigger needs the tag `capture_rate` on the champion, which versions trained before 2026-12-25
 do not have. Run `make train` and move the alias, as described above for the drift reference.
@@ -312,6 +331,8 @@ The services listen on 127.0.0.1 only.
 | 8003 | Drift gauges, at `/metrics` |
 | 8004 | Live performance gauges, at `/metrics` |
 | 8005 | Alerts from Alertmanager to `make retrain-trigger`, at `/alerts` |
+| 8006 | Rollbacks of `make retrain-trigger`, at `/metrics` |
+| 8007 | Rollbacks of `make rollout` and `make force-bad-challenger`, at `/metrics` |
 | 9090 | Prometheus |
 | 9092 | Redpanda (Kafka API) |
 | 9093 | Alertmanager |
@@ -370,10 +391,17 @@ The services listen on 127.0.0.1 only.
 | `DataValidationError`: the months until ... leave empty | Too few released labels for a retraining | Replay more days |
 | `UndefinedTable`: `retrain_triggers` | Migration 0006 has not run | Run `make migrate` |
 | `UndefinedTable`: `rollout_events` | Migration 0007 has not run | Run `make migrate` |
+| `UndefinedColumn`: `reason` of `rollout_events` | Migration 0008 has not run | Run `make migrate` |
 | Rollout has the result `failed` | See `problems` in its `metrics` | Look the problem up in [Architecture](architecture.md#rollout-pipeline) |
 | Rollout fails with `p99_latency` or `error_rate`, and the value is null | Prometheus has too few scrapes of the step | Replay more slowly, check the target `scorer` |
 | Rollout fails with `too_few_decisions` | The scorer has a backlog, or did not load the challenger | Replay more slowly, read the scorer's log |
-| Rollout does not go on | No new decisions: the replay has ended, or the scorer restarts in a loop | Replay further days, read the scorer's log; Ctrl+C stops the rollout |
+| Rollout does not go on in the shadow step | No new decisions: the replay has ended, or the scorer is down | Replay further days, read the scorer's log; Ctrl+C stops the rollout |
+| Rollout is rolled back with `scorer_stalled` | The challenger crashes the scorer, the replay has ended or replays days that are scored already, or the scorer has a long backlog | Read the scorer's log, then `make rollout` with a replay of later days |
+| Rollout is rolled back with `pipeline_error` | A service did not answer; the error follows in the output | Fix it, then `make rollout` |
+| `ModelRegistryError`: bypassed the promotion gate | The challenger is from `make force-bad-challenger` | Move the alias, or wait for the next retraining |
+| `ConfigurationError`: a canary or shadow mode is on | A rollout is running or was killed | Wait, or set the two keys as under [Commands](#commands) |
+| `make rollout` fails because port 8007 is in use | Another rollout started by hand is running | Wait for its end |
+| Target `rollout` is down | No retrain trigger or no rollout by hand is running, or Docker runs on Linux | None needed |
 | `ModelRegistryError`: has no challenger that is not champion | Nothing to roll out | None needed |
 | `ConfigurationError` naming `health_check` or `canary_pcts` | Invalid settings | Fix `config/rollout.yaml` |
 | Target `labels` is down | `make labels` is not running, or Docker runs on Linux | Run it; on Linux use `curl` |

@@ -14,11 +14,12 @@ KAGGLE := uv run kaggle
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
 	lint-workflows lint-dockerfiles scan-secrets audit-packages \
-	train train-smoke train-fixture topics migrate scorer api drift labels retrain-trigger rollout load-test load-test-api fixture-table kind-up kind-down \
+	train train-smoke train-fixture topics migrate scorer api drift labels retrain-trigger rollout force-bad-challenger load-test load-test-api fixture-table kind-up kind-down \
 	verify verify-stack verify-compose verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
-	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26 verify-t27
+	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26 verify-t27 \
+	verify-t28 verify-t28-stack
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -109,6 +110,11 @@ rollout: ## Roll out the current challenger by hand (needs make scorer and a run
 	uv run python -m fraudstream.pipelines.rollout_pipeline
 
 # MLflow prints an emoji, as in the training targets below.
+force-bad-challenger: export PYTHONUTF8 := 1
+force-bad-challenger: ## Demo: roll out a bad model that is rolled back at 10% (needs make scorer and a running replay)
+	uv run python -m fraudstream.simulation.bad_challenger --config config/demo.yaml
+
+# MLflow prints an emoji, as in the training targets below.
 retrain-trigger: export PYTHONUTF8 := 1
 retrain-trigger: ## Retrain and roll out when the live system has drifted, until stopped (needs make drift and make labels)
 	uv run python -m fraudstream.monitoring.retrain_trigger
@@ -166,11 +172,11 @@ train-smoke train-fixture: fixture-table
 	uv run python -m fraudstream.pipelines.training_pipeline --input $(SMOKE_INPUT) --profile fixture \
 		--trials 3 $(OFFLINE)
 
-verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 verify-t25 ## Run every check that needs no running services
+verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 verify-t25 verify-t28 ## Run every check that needs no running services
 
 verify-stack: verify-compose verify-t19 ## Run every check that needs running services
 
-verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 verify-t27 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
+verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 verify-t27 verify-t28-stack ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -316,4 +322,13 @@ verify-t27: ## Verify the rollout: its steps, health check and a real scorer's t
 		tests/unit/monitoring/test_rollout_health.py tests/unit/serving/test_model_router.py \
 		tests/unit/pipelines/test_label_pipeline.py tests/unit/monitoring/test_label_join.py
 	docker compose build scorer
-	uv run pytest -q -m integration tests/integration/test_rollout_pipeline.py
+	uv run pytest -q -m integration tests/integration/test_rollout_pipeline.py -k "not rolled_back"
+
+verify-t28: ## Verify the reasons for a rollback, the timeout of a stalled canary and the bad challenger
+	uv run pytest -q tests/unit/pipelines/test_rollout_pipeline.py \
+		tests/unit/simulation/test_bad_challenger.py tests/unit/monitoring/test_rollout_health.py \
+		tests/unit/monitoring/test_metrics.py tests/unit/monitoring/test_retrain_trigger.py
+
+verify-t28-stack: ## Verify the rollback of a bad and of a crashing challenger on a real scorer (needs make up)
+	docker compose build scorer
+	uv run pytest -q -m integration tests/integration/test_rollout_pipeline.py -k rolled_back

@@ -38,7 +38,7 @@ fraudstream/
   AGENTS.md CLAUDE.md README.md LICENSE Makefile pyproject.toml uv.lock mkdocs.yml
   docker-compose.yml .env.example .gitignore .gitattributes .editorconfig .pre-commit-config.yaml
   .github/            workflows/ (ci, build-and-push, deploy-aws, weekly-verify), pull_request_template.md
-  config/             split, categories, model, rollout, monitoring, reason_text (.yaml)
+  config/             split, categories, model, rollout, monitoring, reason_text, demo (.yaml)
   src/fraudstream/
     settings.py exceptions.py logging_config.py sim_clock.py
     clients/          kafka.py redis.py postgres.py mlflow.py (the ONLY place clients are built)

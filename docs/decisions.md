@@ -1666,8 +1666,61 @@ version became champion for all traffic at once.
 - With a long queue, the p99 of both models is the end of the last bucket, 30 s, and their ratio
   says nothing.
 - A challenger that raises an error in shadow mode is counted. One that raises only while it decides
-  stops the scorer: event time then stands still, the rollout waits, and `ScorerDown` fires. The
-  shadow step before it uses the same model and features, so this is unlikely.
+  stops the scorer: event time then stands still, and `ScorerDown` fires. The shadow step before it
+  uses the same model and features, so this is unlikely. Since
+  [ADR-0050](#adr-0050-one-path-for-every-rollback-with-a-timeout-in-real-time), it is rolled back.
 - After a kill without a chance to clean up, the canary share stays in Redis.
 - After a failed check the alias `challenger` stays on the rejected version, for a closer look. The
   next retraining replaces it.
+
+## ADR-0050: One path for every rollback, with a timeout in real time
+
+### Context
+
+A failed health check already gave the traffic back to the champion (ADR-0049), but only the metrics
+of the step said why, and nothing counted it. A challenger that crashes the scorer was never rolled
+back: the rollout waited for an event time that could not come. There was also no way to show a
+rollback, because the promotion gate keeps bad models out.
+
+### Decision
+
+- Every end without a promotion runs `end_without_promotion`. It writes the rollout keys first, then
+  counts, then stores the row, so neither a missing Postgres nor a missing Prometheus delays it.
+- The result `rolled_back` always has a reason, which a constraint of the table checks. Someone who
+  stops a rollout gets the result `stopped`, which is not counted.
+- One rollback has one reason, so that `rollbacks_total` counts rollouts. It is the first problem of
+  the health check, which starts with those that make the others unreliable.
+- In a canary step, 120 s of real time without progress in event time is a rollback with the reason
+  `scorer_stalled`. **This is an exception to ADR-0003**: a clock that is driven by decisions cannot
+  notice that there are none. The length of a step is still event time only.
+- After the alias has moved, an error is no rollback. The row says `promoted`, because that is true.
+- `make force-bad-challenger` copies the champion, multiplies its odds of fraud by 100 and sets
+  the tag `decline_threshold` to 0.05. The threshold alone does nothing here: the champion's own
+  is 0.07, and the copy would decline 0.04 percentage points more. It would pass every check and
+  be promoted.
+- That rollout has no shadow step, which would stop the model before it decides anything. A real
+  rollout keeps it.
+- Only `config/demo.yaml` may contain `bypass_gate`. The version gets the tag `gate_bypassed`: every
+  other rollout refuses it, and the demo cannot promote it.
+- The trigger and a rollout by hand serve their metrics on two ports, so both can run.
+
+### Alternatives considered
+
+- A health check at every look instead of at the end of a step: finds a bad model sooner, but with the
+  few decisions of the first hours it would also stop good ones.
+- Asking whether the scorer is up instead of a timeout: a scorer that restarts in a loop is up
+  some of the time.
+- The timeout in the shadow step too: the challenger decides nothing there and its errors are caught,
+  so a standstill is not its doing.
+- A lower threshold than 0.05 for the bad version: works as well, but the right value is near 0 and
+  depends on the champion.
+- Prometheus Pushgateway for the process of a rollout by hand: one more service, for a wait of 20 s.
+
+### Consequences
+
+- A paused replay looks like a crashed scorer, and so does a long backlog on the other partitions. Both
+  end the canary. That costs a rollout, not customers.
+- After a rollback, a crashed scorer reads `canary_pct` 0 when it starts again. The champion then
+  decides the transaction that stopped it.
+- `rollbacks_total` starts at 0 with each process. The history is in `rollout_events`.
+- A demo leaves the alias `challenger` on the bad version, as after every rollback.

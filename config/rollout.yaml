@@ -6,6 +6,9 @@ steps:
   canary_pcts: [10, 50, 100] # Shares of the transactions that the challenger decides, step by step
   canary_days: 3 # Days of event time at each share
   poll_seconds: 5 # Seconds of real time between two looks at the decisions table
+  # Seconds of real time without progress in event time after which a canary step is rolled back. Must
+  # be longer than a restart of the scorer.
+  stall_timeout_seconds: 120
 # Limits for going from one step to the next. How much more the challenger may decline than the
 # champion is promotion_gate.max_false_decline_rate in config/model.yaml, as in the gate.
 health_check:
