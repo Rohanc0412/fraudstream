@@ -19,8 +19,10 @@ from fraudstream.features.feature_engineering import select_model_inputs
 from fraudstream.pipelines import training_pipeline as pipeline
 from fraudstream.registry.model_aliases import CHALLENGER, CHAMPION, ModelAliases
 from fraudstream.registry.model_loader import (
+    Baseline,
     LiveModelWatcher,
     load_alias,
+    load_baseline,
     load_version,
     score,
 )
@@ -80,6 +82,47 @@ def test_load_alias_unset_raises(registered: Registered) -> None:
 def test_load_version_without_threshold_raises(registered: Registered) -> None:
     with pytest.raises(ModelRegistryError, match="version 2 has no decline_threshold"):
         load_version(registered.client, MODEL_NAME, "2")
+
+
+@pytest.fixture
+def model_without_versions(offline_client: MlflowClient, request: pytest.FixtureRequest) -> str:
+    """A registered model without versions."""
+    offline_client.create_registered_model(request.node.name)
+    return str(request.node.name)
+
+
+def create_champion(client: MlflowClient, model_name: str, tags: dict[str, str]) -> None:
+    """Give a model a champion that has only tags."""
+    version = client.create_model_version(model_name, "file:///unused", tags=tags).version
+    ModelAliases(client, model_name).promote(str(version))
+
+
+@pytest.mark.unit
+def test_load_baseline_reads_tag_of_current_champion(
+    offline_client: MlflowClient, model_without_versions: str
+) -> None:
+    create_champion(offline_client, model_without_versions, {"capture_rate": "0.98"})
+    create_champion(offline_client, model_without_versions, {"capture_rate": "0.91"})
+
+    assert load_baseline(offline_client, model_without_versions) == Baseline("2", 0.91)
+
+
+@pytest.mark.unit
+def test_load_baseline_champion_without_tag_raises(
+    offline_client: MlflowClient, model_without_versions: str
+) -> None:
+    create_champion(offline_client, model_without_versions, {})
+
+    with pytest.raises(ModelRegistryError, match="version 1 has no capture_rate"):
+        load_baseline(offline_client, model_without_versions)
+
+
+@pytest.mark.unit
+def test_load_baseline_without_champion_raises(
+    offline_client: MlflowClient, model_without_versions: str
+) -> None:
+    with pytest.raises(ModelRegistryError, match="has no champion"):
+        load_baseline(offline_client, model_without_versions)
 
 
 @pytest.fixture

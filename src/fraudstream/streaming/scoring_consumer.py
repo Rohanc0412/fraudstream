@@ -33,6 +33,7 @@ from fraudstream.features.feature_engineering import update_state
 from fraudstream.features.state_store import RedisStore
 from fraudstream.logging_config import get_logger
 from fraudstream.monitoring.metrics import (
+    CANARY_PCT,
     DEAD_LETTERS,
     DECISIONS_MADE,
     DUPLICATES_SKIPPED,
@@ -269,6 +270,7 @@ class ScoringConsumer:
         state = self._store.get(event.card_id)
         # Each read once, because both can change while the event is processed.
         models, controls = self._watcher.models, self._controls.get_for_next_event()
+        CANARY_PCT.set(controls.canary_pct)
         made = score_transaction(event, state, models, controls.canary_pct)
         decision = write_decision(self._connection, made)
         publish(

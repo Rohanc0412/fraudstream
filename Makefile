@@ -18,7 +18,7 @@ KAGGLE := uv run kaggle
 	verify verify-stack verify-compose verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
-	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack
+	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -167,7 +167,7 @@ verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify
 
 verify-stack: verify-compose verify-t19 ## Run every check that needs running services
 
-verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
+verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -241,10 +241,10 @@ verify-t17: ## Verify that the scorer logs the same features as the batch builde
 	uv run pytest -q -m integration tests/parity/test_feature_parity.py
 
 # Prometheus reads its mounted configuration only when it starts, and Compose does not see that the
-# file has changed.
+# file has changed. On Windows, Grafana does not notice a changed dashboard either.
 verify-t18: ## Verify the metrics, scrape targets and dashboard (needs make up and a champion from make train)
 	uv run pytest -q tests/unit/monitoring/test_metrics.py
-	docker compose restart prometheus
+	docker compose restart prometheus grafana
 	docker compose up -d --build --wait prometheus grafana scorer
 	uv run pytest -q -m integration tests/integration/test_prometheus_metrics.py
 
@@ -288,4 +288,22 @@ verify-t25: ## Verify the signals and the cooldown of the retrain trigger, and t
 		tests/unit/training/test_recent_training_data.py tests/unit/data/test_time_split.py
 
 verify-t25-stack: ## Verify the trigger on 4 clean weeks and on tactic_shift with a retraining (needs make up)
-	uv run pytest -q -m integration tests/integration/test_retrain_trigger.py
+	uv run pytest -q -m integration tests/integration/test_retrain_trigger.py -k "not alert"
+
+# The Grafana volume holds nothing that is not in Git, apart from changes made in the browser. A new
+# one shows that the dashboard comes from the files. The variable keeps Git Bash from changing the
+# paths inside the container.
+verify-t26: export MSYS_NO_PATHCONV := 1
+verify-t26: ## Verify the alert rules and the dashboard; deletes the Grafana volume (needs make up)
+	uv run pytest -q tests/unit/monitoring/test_alert_webhook.py tests/unit/monitoring/test_metrics.py \
+		tests/unit/pipelines/test_label_pipeline.py tests/unit/registry/test_model_loader.py
+	docker compose run --rm --no-deps --entrypoint promtool prometheus \
+		check rules /etc/prometheus/alert_rules.yml
+	docker compose rm --stop --force grafana
+	docker volume rm --force fraudstream_grafana-data
+	docker compose restart prometheus
+	$(MAKE) --no-print-directory up
+	docker compose build scorer
+	uv run pytest -q -m integration tests/integration/test_prometheus_metrics.py -k grafana
+	uv run pytest -q -m integration tests/integration/test_alert_rules.py
+	uv run pytest -q -m integration tests/integration/test_retrain_trigger.py -k alert

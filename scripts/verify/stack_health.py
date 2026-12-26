@@ -106,6 +106,11 @@ def build_checks(settings: Settings) -> dict[str, Check]:
         "Redpanda rpk cluster info": partial(
             check_in_container, "redpanda", ["rpk", "cluster", "info"]
         ),
+        "Alertmanager /-/ready": partial(
+            check_in_container,
+            "alertmanager",
+            ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"],
+        ),
         "Postgres login from host": partial(check_postgres_dsn, settings),
     }
     for database in DATABASES:

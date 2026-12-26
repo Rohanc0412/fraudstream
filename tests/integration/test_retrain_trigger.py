@@ -1,6 +1,8 @@
 """Integration test: the real flows, gauges, Postgres and MLflow lead to a retraining, or do not."""
 
+import json
 import socket
+import sys
 from collections.abc import Callable, Iterator
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -20,21 +22,18 @@ from fraudstream.clients.postgres import apply_migrations, create_postgres_conne
 from fraudstream.data.time_split import RecentWindow
 from fraudstream.features.batch_feature_builder import compute_feature_table
 from fraudstream.features.feature_engineering import FEATURE_NAMES, select_model_inputs
-from fraudstream.monitoring import metrics
-from fraudstream.monitoring.drift_detector import (
-    load_drift_config,
-)
+from fraudstream.monitoring import alert_webhook, metrics
+from fraudstream.monitoring.drift_detector import load_drift_config
 from fraudstream.monitoring.retrain_trigger import (
     GaugeReader,
     RetrainTrigger,
-    load_baseline,
     load_trigger_config,
 )
 from fraudstream.pipelines import training_pipeline as training
 from fraudstream.pipelines.drift_pipeline import drift_pipeline
 from fraudstream.pipelines.label_pipeline import label_pipeline
 from fraudstream.registry.model_aliases import ModelAliases
-from fraudstream.registry.model_loader import LoadedModel, load_version, score
+from fraudstream.registry.model_loader import LoadedModel, load_baseline, load_version, score
 from fraudstream.serving.model_router import decide
 from fraudstream.settings import Settings
 from fraudstream.sim_clock import SimClock
@@ -47,6 +46,16 @@ from fraudstream.streaming.scoring_consumer import INSERT_DECISION
 from fraudstream.streaming.transaction_replayer import load_label_delay, write_labels
 from fraudstream.training.thresholds import capture_rate
 from fraudstream.training.train_baseline import fit_model
+from tests.fixtures.isolated_prometheus import (
+    DASHBOARD,
+    PIPELINE_PANELS,
+    REAL_ALERTMANAGER,
+    list_firing_alerts,
+    query,
+    start_alertmanager,
+    start_prometheus,
+)
+from tests.fixtures.isolated_scorer import wait_until
 
 pytestmark = pytest.mark.integration
 
@@ -57,6 +66,10 @@ WEEK = timedelta(days=load_drift_config().drift_window_days)
 CHECKED_WEEKS = (5, 6, 7, 8)
 # The fixture has too few labelled days for the lengths in config/model.yaml.
 SHORT_WINDOW = RecentWindow(window_months=1, val_days=5, holdout_days=5)
+
+# Address on which containers reach this process. Docker Desktop forwards to 127.0.0.1; Docker on
+# Linux connects to the address of the host in Docker's network.
+HOST = "127.0.0.1" if sys.platform != "linux" else "0.0.0.0"  # noqa: S104 - for the test only
 
 type Watch = Callable[[pd.DataFrame, Callable[[datetime], object]], list[datetime]]
 
@@ -96,7 +109,7 @@ def prefect_server() -> Iterator[None]:
 
 
 @pytest.fixture(scope="module")
-def ports(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def ports(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     """Serves the gauges of both pipelines on free ports; the file names them."""
     with socket.socket() as first, socket.socket() as second:
         for probe in (first, second):
@@ -107,9 +120,11 @@ def ports(tmp_path_factory: pytest.TempPathFactory) -> Path:
         }
     path = tmp_path_factory.mktemp("ports") / "monitoring.yaml"
     path.write_text(yaml.safe_dump({"metrics": names}), encoding="utf-8")
-    metrics.serve_drift_metrics(path)
-    metrics.serve_label_metrics(path)
-    return path
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(metrics, "PIPELINE_HOST", HOST)
+        metrics.serve_drift_metrics(path)
+        metrics.serve_label_metrics(path)
+        yield path
 
 
 def store_decisions(
@@ -151,7 +166,7 @@ def watch(
         for week in CHECKED_WEEKS:
             end = start + week * WEEK
             drift_pipeline(end - WEEK, end, model_name=model_name)
-            label_pipeline(end)
+            label_pipeline(end, model_name)
             if trigger.check(reader.read()):
                 fired_at.append(end)
         return fired_at
@@ -231,3 +246,52 @@ def test_trigger_tactic_shift_fires_on_capture_rate_and_retrains(
     )
     assert gated["ts"].tolist() == shifted.loc[is_recent, "ts"].tolist()
     assert gated["amt"].tolist() == shifted.loc[is_recent, "amt"].tolist()
+
+
+def test_alert_capture_drop_reaches_trigger_without_second_retraining(
+    clean: pd.DataFrame,
+    watch: Watch,
+    ports: Path,
+    model_name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    logger, retrain = Mock(), Mock()
+    monkeypatch.setattr(alert_webhook, "get_logger", lambda _: logger)
+    port_numbers = yaml.safe_load(ports.read_text(encoding="utf-8"))["metrics"]
+    fired_at = watch(
+        inject_rows(TACTIC_SHIFT, clean, clean, INJECT_START, load_injection_config()), retrain
+    )
+    webhook = alert_webhook.serve_alert_webhook(0, HOST)
+
+    def received_alerts() -> list[str]:
+        return [call.kwargs["extra"]["labels"]["alertname"] for call in logger.log.call_args_list]
+
+    with start_alertmanager(
+        f"{model_name}-alertmanager", webhook.server_address[1], tmp_path
+    ) as alertmanager:
+        targets = {
+            ":8003": f":{port_numbers[metrics.DRIFT_PORT]}",
+            ":8004": f":{port_numbers[metrics.LABEL_PORT]}",
+            REAL_ALERTMANAGER: alertmanager,
+        }
+        with start_prometheus(
+            f"{model_name}-prometheus", targets, tmp_path, ("drift", "labels")
+        ) as url:
+            wait_until(lambda: "CaptureDrop" in list_firing_alerts(url), "firing CaptureDrop")
+            wait_until(lambda: "CaptureDrop" in received_alerts(), "notification")
+            panels = json.loads(DASHBOARD.read_text(encoding="utf-8"))["panels"]
+            results = {
+                target["expr"]: query(url, target["expr"])
+                for panel in panels
+                if panel["title"] in PIPELINE_PANELS
+                for target in panel["targets"]
+            }
+    webhook.shutdown()
+    webhook.server_close()
+
+    assert len(results) == 4
+    assert all(results.values())
+    # Only the trigger's own decision, made from the same gauges.
+    assert len(fired_at) == 1
+    retrain.assert_called_once_with(fired_at[0])

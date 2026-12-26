@@ -1,6 +1,14 @@
-# Prometheus scrape configuration for the local stack.
+# Prometheus scrape and alert configuration for the local stack.
 global:
   scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files: [alert_rules.yml]
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [alertmanager:9093]
 
 scrape_configs:
   - job_name: prometheus

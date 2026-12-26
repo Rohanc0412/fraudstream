@@ -25,6 +25,15 @@ retrain_trigger:
   min_fraud: 50 # Fewest frauds with a released label for which capture_rate is compared
   cooldown_days: 30 # Days of event time after a trigger in which no other one fires
   poll_seconds: 1 # Seconds of real time between two looks at the pipelines' gauges
+# Prometheus alerts, which only inform. observability/prometheus/alert_rules.yml repeats these limits
+# and those of drift and retrain_trigger; a unit test fails if the files differ.
+alerts:
+  webhook_port: 8005 # Port on which the retrain trigger receives alerts from Alertmanager
+  window_minutes: 10 # Minutes of real time over which decisions and errors are counted
+  max_decline_increase: 0.02 # CanaryDeclineSpike: decline rate of the challenger minus the champion's
+  min_canary_decisions: 200 # Fewest decisions of the challenger for which the rates are compared
+  max_scorer_errors: 5 # ScorerErrors: errors of one kind; one failed look at MLflow is no alert
+  scorer_down_minutes: 1 # ScorerDown: minutes without an answer from a scorer
 # Drift that the replayer can add to the stream, --inject.
 drift_injection:
   seed: 42 # Seed of every random choice; the same seed and data give the same drift

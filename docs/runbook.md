@@ -36,6 +36,7 @@ Run `make help` for the full list.
 | `make retrain-trigger` | Retrain when a signal is beyond its limit, until stopped with Ctrl+C |
 | `make verify-t25` | Check the signals, the cooldown and the data of a retraining |
 | `make verify-t25-stack` | Check 4 clean weeks and a `tactic_shift` with a retraining; needs `make up` |
+| `make verify-t26` | Check the alert rules, the dashboard and an alert after drift; deletes the Grafana volume; needs `make up` |
 | `make load-test` | Measure the capacity of one scorer for 10 minutes and append a row to `docs/results.md` |
 | `make load-test MODE=steady` | The same at 100 events per second, for the latency at normal load |
 | `make load-test MODE=scale-out` | The capacity of 3 scorers; one is left afterwards |
@@ -55,7 +56,8 @@ Run `make help` for the full list.
 | `make kind-down` | Delete that cluster and all its data |
 | `make verify-t19` | Run `make kind-up`, then check the deployment with a one-day replay |
 | `curl http://127.0.0.1:8000/metrics` | Read the scorer's metrics |
-| `docker compose restart prometheus` | Apply a change to `prometheus.yml` |
+| `docker compose restart prometheus` | Apply a change to `prometheus.yml` or `alert_rules.yml` |
+| `docker compose restart alertmanager` | Apply a change to `alertmanager.yml` |
 | `uv run pytest -q -m integration` | Run the tests that need `make up`; plain `pytest` leaves them out |
 | `docker compose logs <service>` | Read the logs of one service |
 | `docker compose build mlflow` | Rebuild the MLflow image after `uv.lock` changes |
@@ -139,8 +141,9 @@ empty until that version has made 1,000 decisions in one window.
 `make labels` needs `make up` and `make migrate`. It measures the latest simulated day that has
 passed, then each new one while a replay runs. The first labels are released after 30 simulated
 days, so replay more than 30 days to see values. As with `make drift`, do not run a load test at the
-same time. The gauges are on port 8004 (`metrics.label_port` in `config/monitoring.yaml`); what is
-said above about port 8003 applies to it too.
+same time. It also reads the champion's capture rate from MLflow, and goes on without it if there is
+none. The gauges are on port 8004 (`metrics.label_port` in `config/monitoring.yaml`); what is said
+above about port 8003 applies to it too.
 
 `make retrain-trigger` needs `make up`, `make migrate`, the ingested Parquet file, and `make drift`
 and `make labels` in terminals of their own. If one of the two does not run, the trigger logs
@@ -161,6 +164,16 @@ Also delete old rows before you replay the same days again.
 
 The trigger needs the tag `capture_rate` on the champion, which versions trained before 2026-12-25
 do not have. Run `make train` and move the alias, as described above for the drift reference.
+
+Firing alerts are at <http://127.0.0.1:9090/alerts>, at <http://127.0.0.1:9093> and, while `make
+retrain-trigger` runs, in its log as `alert firing` and `alert resolved`. They do not start a
+retraining. To change a limit, change it in `config/monitoring.yaml` and in
+`observability/prometheus/alert_rules.yml`, run
+`uv run pytest -q tests/unit/monitoring/test_alert_webhook.py`, then restart Prometheus.
+
+`ScorerDown` also fires when the scorer was never started, so it is expected between `make up` and
+`make scorer`. Alerts use real time, while a replay runs through a simulated week in minutes, so a
+drift value that lasts for less than 15 s can be missed by the alert.
 
 `make load-test` needs `make scorer` and a scorer that has caught up. `MODE=scale-out` starts two
 more scorers with `docker compose up --scale scorer=3` and removes them at the end, also after an
@@ -188,9 +201,10 @@ RAMP=10s HOLD=60s make load-test-api`. It fails if more than 1% of the checks fa
 too slow for the rate.
 
 The dashboard is at <http://127.0.0.1:3000/d/fraudstream-scoring>; log in with the Grafana user from
-`.env`. To change it, edit `observability/grafana/dashboards/scoring.json`. Grafana loads the file
-again within seconds, and does not save changes made in the browser. The state of each scrape target
-is at <http://127.0.0.1:9090/targets>.
+`.env`. To change it, edit `observability/grafana/dashboards/fraudstream.json`, then run
+`docker compose restart grafana`; on Windows, Grafana does not notice the change by itself. It does
+not save changes made in the browser. The state of each scrape target is at
+<http://127.0.0.1:9090/targets>.
 
 To read why messages were rejected, run `docker compose exec redpanda rpk topic consume
 transactions.dlq --offset start:end`. The header `error` has the reason. After a crash without a
@@ -277,8 +291,10 @@ The services listen on 127.0.0.1 only.
 | 8002 | HTTP API |
 | 8003 | Drift gauges, at `/metrics` |
 | 8004 | Live performance gauges, at `/metrics` |
+| 8005 | Alerts from Alertmanager to `make retrain-trigger`, at `/alerts` |
 | 9090 | Prometheus |
 | 9092 | Redpanda (Kafka API) |
+| 9093 | Alertmanager |
 
 ## Failures and fixes
 
@@ -321,6 +337,12 @@ The services listen on 127.0.0.1 only.
 | Target `scorer` is down, but the scorer is healthy | Prometheus has an old configuration | `docker compose restart prometheus` |
 | `ModelRegistryError`: has no `drift_reference` | The champion was trained before references were saved | See [Commands](#commands) |
 | Target `drift` is down | `make drift` is not running, or Docker runs on Linux | Run it; on Linux use `curl` |
+| Alert `ScorerDown` | No scorer runs, or it restarts in a loop | Run `make scorer`, read its log |
+| Alert `ScorerErrors` | See the label `kind` | Read the scorer's log |
+| Alert `CanaryDeclineSpike` | The challenger declines far more than the champion | Set `rollout:canary_pct` to 0 |
+| Alert `DriftHigh` or `CaptureDrop` | A signal of the retrain trigger is beyond its limit | None needed while `make retrain-trigger` runs |
+| Alertmanager logs `connection refused` for port 8005 | `make retrain-trigger` is not running | None needed; it tries again |
+| `CaptureDrop` never fires, `capture_rate_baseline` is NaN | The champion has no tag `capture_rate`, or MLflow is away | See [Commands](#commands) |
 | `drift_share` is NaN | No window has passed, or the latest one has under 1,000 decisions | Replay 7 days or more |
 | `ModelRegistryError`: has no `capture_rate` | The champion was trained before the tag was stored | See [Commands](#commands) |
 | `ConfigurationError`: needs `retrain_trigger` or `retraining` values | Invalid settings | Fix `config/monitoring.yaml` or `config/model.yaml` |

@@ -11,4 +11,4 @@ configMapGenerator:
       - provisioning/dashboards/fraudstream.yml
   - name: fraudstream-grafana-dashboards
     files:
-      - dashboards/scoring.json
+      - dashboards/fraudstream.json

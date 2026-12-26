@@ -9,23 +9,21 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
-from mlflow import MlflowClient
 
-from fraudstream.exceptions import ConfigurationError, ModelRegistryError
+from fraudstream.exceptions import ConfigurationError
 from fraudstream.monitoring import retrain_trigger
+from fraudstream.monitoring.alert_webhook import load_webhook_port
 from fraudstream.monitoring.drift_detector import load_drift_config
 from fraudstream.monitoring.metrics import DRIFT_PORT, LABEL_PORT, MONITORING_CONFIG_PATH
 from fraudstream.monitoring.retrain_trigger import (
     INSERT_TRIGGER,
     SELECT_LATEST_TRIGGER,
-    Baseline,
     GaugeReader,
     RetrainTrigger,
     find_signals,
-    load_baseline,
     load_trigger_config,
 )
-from fraudstream.registry.model_aliases import ModelAliases
+from fraudstream.registry.model_loader import Baseline
 from fraudstream.settings import Settings
 from fraudstream.sim_clock import SimClock
 
@@ -212,44 +210,6 @@ def test_gauge_reader_goes_on_when_one_pipeline_is_down(monkeypatch: pytest.Monk
     logger.warning.assert_called_once()
 
 
-@pytest.fixture
-def model_name(offline_client: MlflowClient, request: pytest.FixtureRequest) -> str:
-    """A registered model without versions."""
-    offline_client.create_registered_model(request.node.name)
-    return str(request.node.name)
-
-
-def create_champion(client: MlflowClient, model_name: str, tags: dict[str, str]) -> None:
-    """Give a model a champion that has only tags."""
-    version = client.create_model_version(model_name, "file:///unused", tags=tags).version
-    ModelAliases(client, model_name).promote(str(version))
-
-
-def test_load_baseline_reads_tag_of_current_champion(
-    offline_client: MlflowClient, model_name: str
-) -> None:
-    create_champion(offline_client, model_name, {"capture_rate": "0.98"})
-    create_champion(offline_client, model_name, {"capture_rate": "0.91"})
-
-    assert load_baseline(offline_client, model_name) == Baseline("2", 0.91)
-
-
-def test_load_baseline_champion_without_tag_raises(
-    offline_client: MlflowClient, model_name: str
-) -> None:
-    create_champion(offline_client, model_name, {})
-
-    with pytest.raises(ModelRegistryError, match="version 1 has no capture_rate"):
-        load_baseline(offline_client, model_name)
-
-
-def test_load_baseline_without_champion_raises(
-    offline_client: MlflowClient, model_name: str
-) -> None:
-    with pytest.raises(ModelRegistryError, match="has no champion"):
-        load_baseline(offline_client, model_name)
-
-
 def test_load_trigger_config_uses_alert_threshold_of_drift_pipeline() -> None:
     assert CONFIG.max_drift_share == load_drift_config().share_alert_threshold
 
@@ -275,6 +235,8 @@ def test_main_retrains_watched_model_until_stopped(
     monkeypatch.setattr(retrain_trigger, "load_baseline", lambda *_: BASELINE)
     monkeypatch.setattr(retrain_trigger, "create_postgres_connection", lambda _: connection)
     monkeypatch.setattr(retrain_trigger, "sim_clock", SimClock())
+    serve = Mock()
+    monkeypatch.setattr(retrain_trigger, "serve_alert_webhook", serve)
     monkeypatch.setattr(retrain_trigger, "training_pipeline", flow)
     monkeypatch.setattr(retrain_trigger.signal, "signal", handlers.__setitem__)
     monkeypatch.setattr(GaugeReader, "read", lambda _: make_gauges(capture_rate=0.1))
@@ -282,5 +244,6 @@ def test_main_retrains_watched_model_until_stopped(
     retrain_trigger.main(["--model-name", "other"])
 
     flow.assert_called_once_with(model_name="other", now=START)
+    serve.assert_called_once_with(load_webhook_port())
     assert len(connection.rows) == 1
     assert set(handlers) == {signal.SIGTERM, signal.SIGINT}

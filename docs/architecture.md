@@ -15,7 +15,8 @@ pipeline reads the feature table, registers a model version and makes it the cha
 the promotion gate. The drift pipeline compares each week of decisions with the champion's training
 data and shows the result to Prometheus. The label pipeline measures the decisions every simulated
 day with the labels that have arrived by then. The retrain trigger reads the results of both and
-starts the training pipeline on recent data when one is beyond its limit. Baseline training logs a
+starts the training pipeline on recent data when one is beyond its limit. Prometheus raises alerts
+from the same results, which only inform. Baseline training logs a
 run to MLflow for comparison and registers nothing.
 
 ```mermaid
@@ -44,6 +45,12 @@ flowchart LR
     trigger -->|trigger row| postgres
     trigger -->|retrain| training[Training pipeline]
     postgres -->|recent labelled decisions| training
+    drift -->|gauges| prometheus[Prometheus]
+    labels -->|gauges| prometheus
+    scorer -->|metrics| prometheus
+    prometheus -->|alerts| alertmanager[Alertmanager]
+    alertmanager -->|webhook, log only| trigger
+    prometheus --> grafana[Grafana]
     training -->|promotion gate| registry
 ```
 
@@ -158,7 +165,7 @@ continues with the latest one.
 
 ```mermaid
 flowchart LR
-    clock[clock passes the end of a day] --> release_labels --> join_decisions --> measure --> export[set gauges]
+    clock[clock passes the end of a day] --> release_labels --> join_decisions --> measure --> load_capture_baseline --> export[set gauges]
 ```
 
 A label is released once the event time has reached its `available_at`, 30 days after the
@@ -170,6 +177,9 @@ the transactions of days 30 to 60. Only labels with the source `chargeback` coun
 | `live_pr_auc` | Scores of the transactions that have a decision |
 | `capture_rate` | Fraud with the decision `review` or `decline`, divided by all fraud |
 | `fraud_dollars_caught` | Sum of `amt` of the fraud with the decision `review` or `decline` |
+
+`load_capture_baseline` reads the champion's tag `capture_rate`, for the alert `CaptureDrop`. If MLflow
+does not answer or the tag is missing, the pipeline logs it and goes on without the baseline.
 
 Fraud without a decision counts as missed. The number of labels without a decision is in the log
 entry `measured live performance`. The settings are under `live_performance` in
@@ -201,6 +211,24 @@ event time that the gauges carry, not the time at which they were read. The sett
 `config/monitoring.yaml`, and the reasons in
 [ADR-0046](decisions.md#adr-0046-retrain-on-the-first-of-three-signals).
 
+## Alerts
+
+Prometheus checks the rules in `observability/prometheus/alert_rules.yml` every 15 s and sends firing
+alerts to Alertmanager. That posts them to the retrain trigger on port 8005, which writes them to its
+log. **An alert never starts a retraining.** Only the trigger decides that, from the gauges.
+
+| Alert | Fires if | Limits in `config/monitoring.yaml` |
+| --- | --- | --- |
+| `DriftHigh` | `drift_share` is above 0.4 or `score_psi` above 0.2 | `drift.share_alert_threshold`, `retrain_trigger.max_score_psi` |
+| `CaptureDrop` | `capture_rate` is more than 20% below `capture_rate_baseline`, with 50 frauds or more | `retrain_trigger.max_capture_drop`, `retrain_trigger.min_fraud` |
+| `CanaryDeclineSpike` | The challenger's decline rate is more than 2 percentage points above the champion's, over 10 minutes with 200 challenger decisions or more | `alerts` |
+| `ScorerErrors` | More than 5 errors of one kind in 10 minutes | `alerts` |
+| `ScorerDown` | For 1 minute, a scorer does not answer or there is none | `alerts` |
+
+The first two have the conditions of the trigger, without its cooldown. Prometheus cannot read the
+config, so the rules repeat its numbers, and a unit test fails if they differ. The reasons are in
+[ADR-0048](decisions.md#adr-0048-alerts-that-inform-with-limits-checked-against-the-config).
+
 ## Scoring over HTTP
 
 `POST /score` and the scoring consumer both call `score_transaction` in
@@ -222,6 +250,7 @@ every 15 s. Every metric of the scorer and the pipelines is defined in
 | `scoring_errors_total` | Counter by `kind` | Errors that the scorer survived |
 | `dlq_total` | Counter | Messages sent to `transactions.dlq` |
 | `duplicates_skipped_total` | Counter | Transactions that were already processed |
+| `canary_pct` | Gauge | Percentage of transactions for the challenger, as the scorer last read it from Redis; NaN before the first transaction |
 
 The drift pipeline serves its own metrics on port 8003. They keep the values of the latest window:
 
@@ -241,20 +270,23 @@ The label pipeline serves the values of the latest simulated day on port 8004:
 | --- | --- | --- |
 | `live_pr_auc` | Gauge | PR-AUC of the live scores; NaN without both fraud and legitimate transactions |
 | `capture_rate` | Gauge | Share of the fraud that was reviewed or declined, from 0 to 1; NaN without fraud |
+| `capture_rate_baseline` | Gauge | Share of the `holdout` fraud that the champion catches; NaN if unknown |
 | `fraud_dollars_caught` | Gauge | Amount of the fraud that was reviewed or declined |
 | `labels_released` | Gauge | Chargebacks released since the first transaction |
 | `fraud_in_window` | Gauge | Number of frauds behind `capture_rate` |
 | `live_measured_at_seconds` | Gauge | Event time of these values, in Unix seconds |
 
-All six are NaN until the first simulated day has passed.
+All seven are NaN until the first simulated day has passed.
 
 The kinds of error are `shadow_scoring` (the challenger failed in shadow mode), `challenger_load` (it
 could not be loaded) and `model_refresh` (the aliases or the champion could not be read). Any other
 error stops the scorer, so it shows as a target that is down or missing and as growing lag.
 
-The Grafana dashboard Scoring shows latency (p99 and p50), consumer lag, decisions by type and the
-error rate. Its file is `observability/grafana/dashboards/scoring.json`. The lag is the end offset of
-each partition minus the offset that the group `fraudstream-scorer` has committed, both from Redpanda.
+The Grafana dashboard Scoring shows latency (p99 and p50), consumer lag, decisions by type, the error
+rate, the decline rate by model role, a histogram of the scores, decisions by model version, the
+canary share, `drift_share`, `score_psi` and the live capture rate with its baseline. Its file is
+`observability/grafana/dashboards/fraudstream.json`. The lag is the end offset of each partition
+minus the offset that the group `fraudstream-scorer` has committed, both from Redpanda.
 
 ## Components
 
@@ -288,7 +320,9 @@ each partition minus the offset that the group `fraudstream-scorer` has committe
 | Retrain trigger | `src/fraudstream/monitoring/retrain_trigger.py` | Built; runs on the host |
 | Data of a retraining | `src/fraudstream/training/recent_training_data.py` | Built |
 | Event-time schedule | `src/fraudstream/pipelines/event_time_schedule.py` | Built; starts the runs of both pipelines |
-| Dashboard | `observability/grafana/dashboards/scoring.json` | Built |
+| Alert receiver | `src/fraudstream/monitoring/alert_webhook.py` | Built; runs inside the retrain trigger |
+| Alert rules and routing | `observability/prometheus/` | Built for the local stack, not for Kubernetes |
+| Dashboard | `observability/grafana/dashboards/fraudstream.json` | Built |
 | Client factories | `src/fraudstream/clients/` | Built |
 | Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
 | Local services | `docker-compose.yml` | Built |
@@ -318,6 +352,7 @@ only.
 | Scorer | Scoring consumer, metrics on port 8000 | `scorer:8000` | None |
 | API | `POST /score` | `api:8000` | None |
 | Prometheus | Scrapes itself, Redpanda, the scorer and, on the host, the drift and label pipelines | `prometheus:9090` | `prometheus-data` |
+| Alertmanager | Sends alerts to the retrain trigger on the host | `alertmanager:9093` | `alertmanager-data` |
 | Grafana | Dashboards from Git, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
 
 ## Kubernetes

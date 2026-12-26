@@ -299,6 +299,7 @@ def test_run_canary_pct_100_uses_challenger(world: World) -> None:
 
     used = {(decision.model_role, decision.model_version) for decision in world.table.values()}
     assert used == {("challenger", "2")}
+    assert read_metric("canary_pct") == 100
     assert world.shadow_table == {}
 
 

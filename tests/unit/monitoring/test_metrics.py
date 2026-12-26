@@ -22,6 +22,7 @@ METRIC_NAMES = {
     "scoring_errors_total",
     "dlq_total",
     "duplicates_skipped_total",
+    "canary_pct",
 }
 
 
@@ -130,7 +131,7 @@ def test_export_drift_unknown_values_replace_older_ones() -> None:
 
 @pytest.mark.unit
 def test_serve_label_metrics_answers_with_exported_values(tmp_path: Path) -> None:
-    metrics.export_live_performance(0.75, 0.5, 1234.5, 10, 4, NOW)
+    metrics.export_live_performance(0.75, 0.5, 0.9, 1234.5, 10, 4, NOW)
 
     body = fetch_from_free_port(metrics.serve_label_metrics, "label_port", tmp_path)
 
@@ -138,6 +139,7 @@ def test_serve_label_metrics_answers_with_exported_values(tmp_path: Path) -> Non
     assert values == [
         "live_pr_auc 0.75",
         "capture_rate 0.5",
+        "capture_rate_baseline 0.9",
         "fraud_dollars_caught 1234.5",
         "labels_released 10.0",
         "fraud_in_window 4.0",
@@ -147,18 +149,22 @@ def test_serve_label_metrics_answers_with_exported_values(tmp_path: Path) -> Non
 
 @pytest.mark.unit
 def test_export_live_performance_unknown_values_replace_older_ones() -> None:
-    metrics.export_live_performance(0.75, 0.5, 1234.5, 10, 4, NOW)
+    metrics.export_live_performance(0.75, 0.5, 0.9, 1234.5, 10, 4, NOW)
 
-    metrics.export_live_performance(None, None, 0, 0, 0, NOW)
+    metrics.export_live_performance(None, None, None, 0, 0, 0, NOW)
 
     values = {
         name: metrics.LABEL_REGISTRY.get_sample_value(name)
-        for name in ("live_pr_auc", "capture_rate", "fraud_dollars_caught", "labels_released")
+        for name in (
+            *("live_pr_auc", "capture_rate", "capture_rate_baseline"),
+            *("fraud_dollars_caught", "labels_released"),
+        )
     }
     assert values == pytest.approx(
         {
             "live_pr_auc": math.nan,
             "capture_rate": math.nan,
+            "capture_rate_baseline": math.nan,
             "fraud_dollars_caught": 0,
             "labels_released": 0,
         },

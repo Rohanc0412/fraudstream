@@ -13,7 +13,7 @@ from typing import NamedTuple
 from fraudstream.exceptions import LoadTestError
 from scripts.scorer_group import REPO_ROOT, TIMEOUT_SECONDS
 
-DASHBOARD_PATH = REPO_ROOT / "observability" / "grafana" / "dashboards" / "scoring.json"
+DASHBOARD_PATH = REPO_ROOT / "observability" / "grafana" / "dashboards" / "fraudstream.json"
 
 
 class Measurement(NamedTuple):
