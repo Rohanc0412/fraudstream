@@ -5,12 +5,7 @@ a Prometheus container of its own, so that no test data reaches the real topics,
 """
 
 import json
-import math
-import urllib.parse
-import urllib.request
 from base64 import b64encode
-from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -20,13 +15,12 @@ from dotenv import dotenv_values
 from fraudstream.settings import Settings
 from fraudstream.streaming.scoring_consumer import GROUP_ID
 from fraudstream.streaming.topics import TRANSACTIONS
+from tests.fixtures.isolated_prometheus import DASHBOARD, PIPELINE_PANELS, fetch, is_up, query
 from tests.fixtures.isolated_scorer import Scorer, run_docker, send, wait_until
 
 pytestmark = pytest.mark.integration
 
 SCORER_METRICS_URL = "http://127.0.0.1:8000/metrics"
-PROMETHEUS_CONFIG = Path("observability/prometheus/prometheus.yml")
-DASHBOARD = Path("observability/grafana/dashboards/scoring.json")
 METRIC_NAMES = (
     "event_to_decision_seconds",
     "fraud_score",
@@ -34,33 +28,12 @@ METRIC_NAMES = (
     "scoring_errors_total",
     "dlq_total",
     "duplicates_skipped_total",
+    "canary_pct",
 )
 
 
-def fetch(url: str, headers: dict[str, str] | None = None) -> str:
-    """Read a page of a local service."""
-    request = urllib.request.Request(url, headers=headers or {})  # noqa: S310 - local addresses
-    with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
-        return response.read().decode()
-
-
-def is_up(prometheus_url: str, job: str) -> bool:
-    """Tell whether every target of a job answered its last scrape."""
-    targets = json.loads(fetch(f"{prometheus_url}/api/v1/targets"))["data"]["activeTargets"]
-    states = [target["health"] for target in targets if target["labels"]["job"] == job]
-    return bool(states) and set(states) == {"up"}
-
-
-def query(prometheus_url: str, expression: str) -> list[float]:
-    """Run a PromQL query and return its values, without those that are not a number."""
-    parameters = urllib.parse.urlencode({"query": expression})
-    answer = json.loads(fetch(f"{prometheus_url}/api/v1/query?{parameters}"))
-    values = [float(series["value"][1]) for series in answer["data"]["result"]]
-    return [value for value in values if not math.isnan(value)]
-
-
 def read_dashboard_queries(scorer: Scorer) -> dict[tuple[str, str], str]:
-    """The dashboard's queries by panel and legend, for the names of an isolated scorer."""
+    """The queries of the scorer's panels by panel and legend, for an isolated scorer."""
     dashboard = json.loads(DASHBOARD.read_text(encoding="utf-8"))
     names = {
         "$__rate_interval": "30s",
@@ -69,43 +42,14 @@ def read_dashboard_queries(scorer: Scorer) -> dict[tuple[str, str], str]:
     }
     queries = {}
     for panel in dashboard["panels"]:
+        if panel["title"] in PIPELINE_PANELS:
+            continue
         for target in panel["targets"]:
             expression = target["expr"]
             for name, isolated_name in names.items():
                 expression = expression.replace(name, isolated_name)
             queries[panel["title"], target["legendFormat"]] = expression
     return queries
-
-
-@pytest.fixture
-def isolated_prometheus(scorer: Scorer, tmp_path: Path) -> Iterator[str]:
-    """URL of a Prometheus with the real configuration, but this scorer as target."""
-    config = PROMETHEUS_CONFIG.read_text(encoding="utf-8")
-    for old, new in (("names: [scorer]", f"names: [{scorer.container}]"), ("15s", "1s")):
-        assert config.count(old) == 1
-        config = config.replace(old, new)
-    path = tmp_path / "prometheus.yml"
-    path.write_text(config, encoding="utf-8")
-    container = f"{scorer.prefix}prometheus"
-    command = ["compose", "run", "--detach", "--no-deps", "--name", container]
-    command += ["--publish", "127.0.0.1::9090"]
-    command += ["--volume", f"{path.as_posix()}:/etc/prometheus/prometheus.yml:ro", "prometheus"]
-    # Away from the volume, which the real Prometheus has locked.
-    command += ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/tmp/tsdb"]
-    try:
-        run_docker(*command)
-        url = f"http://{run_docker('port', container, '9090')}"
-
-        def is_scraping() -> bool:
-            try:
-                return is_up(url, "scorer") and is_up(url, "redpanda")
-            except OSError:  # Not listening yet.
-                return False
-
-        wait_until(is_scraping, "first scrape")
-        yield url
-    finally:
-        run_docker("rm", "--force", "--volumes", container)
 
 
 def test_scorer_metrics_endpoint_lists_every_metric() -> None:
@@ -122,14 +66,27 @@ def test_prometheus_target_is_up(job: str) -> None:
     wait_until(lambda: is_up(url, job), f"healthy target {job}")
 
 
-def test_grafana_has_the_provisioned_dashboard() -> None:
+@pytest.fixture
+def grafana_login() -> dict[str, str]:
+    """Header that logs in to Grafana."""
     credentials = dotenv_values(".env")
     login = f"{credentials['GRAFANA_ADMIN_USER']}:{credentials['GRAFANA_ADMIN_PASSWORD']}"
-    headers = {"Authorization": f"Basic {b64encode(login.encode()).decode()}"}
+    return {"Authorization": f"Basic {b64encode(login.encode()).decode()}"}
+
+
+def test_grafana_search_finds_one_dashboard(grafana_login: dict[str, str]) -> None:
+    url = f"{Settings().grafana_url}/api/search?type=dash-db&tag=fraudstream"
+
+    found = json.loads(fetch(url, grafana_login))
+
+    assert [dashboard["uid"] for dashboard in found] == ["fraudstream-scoring"]
+
+
+def test_grafana_has_the_provisioned_dashboard(grafana_login: dict[str, str]) -> None:
     expected: dict[str, Any] = json.loads(DASHBOARD.read_text(encoding="utf-8"))
 
     url = f"{Settings().grafana_url}/api/dashboards/uid/{expected['uid']}"
-    found = json.loads(fetch(url, headers))
+    found = json.loads(fetch(url, grafana_login))
 
     assert found["meta"]["provisioned"]
     titles = [panel["title"] for panel in found["dashboard"]["panels"]]

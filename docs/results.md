@@ -494,3 +494,17 @@ one that is tried.
 
 The result holds on the 26,496 later transactions of the table above, which are unseen by both
 models: the cost falls from $21,819 to $6,623, with a false decline rate of 0.53% instead of 0.14%.
+
+## Alerts
+
+Measured on 2026-12-25 on the same machine, on Windows. Single runs.
+
+| Situation | Result |
+| --- | --- |
+| Stored decisions of the clean replay until 2020-12-31, `make up`, real drift and label pipelines | `DriftHigh` fires with `drift_share` 0.53, the natural drift of December |
+| The same alert, sent by Alertmanager to port 8005 | Logged by the receiver of the retrain trigger |
+| `tactic_shift` on the test fixture, 8 weeks | `CaptureDrop` fires and reaches the receiver; one retraining, started by the trigger itself |
+| Scorer container killed, limit 1 minute, scrape every second | `ScorerDown` fires after 62 s |
+
+`CaptureDrop` could not be tried with the stored decisions: the local champion, version 3, was trained
+before the tag `capture_rate` existed, so `capture_rate_baseline` is NaN.

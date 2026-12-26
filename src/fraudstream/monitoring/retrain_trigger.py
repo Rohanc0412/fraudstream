@@ -5,6 +5,8 @@ computes no metric itself. When it fires, it stores a row in ``retrain_triggers`
 training pipeline on the latest months of labelled data. It upholds the event-time rule: the gauges
 carry the event time of their values, and the cooldown is counted on a SimClock.
 
+It also logs the alerts that Alertmanager sends (alert_webhook.py), but never acts on them.
+
 Usage: uv run python -m fraudstream.monitoring.retrain_trigger [--model-name NAME]
 """
 
@@ -19,12 +21,12 @@ from typing import NamedTuple
 
 import psycopg
 import yaml
-from mlflow import MlflowClient
 
 from fraudstream.clients.mlflow import select_server
 from fraudstream.clients.postgres import create_postgres_connection
-from fraudstream.exceptions import ConfigurationError, ModelRegistryError
+from fraudstream.exceptions import ConfigurationError
 from fraudstream.logging_config import get_logger
+from fraudstream.monitoring.alert_webhook import load_webhook_port, serve_alert_webhook
 from fraudstream.monitoring.drift_detector import load_drift_config
 from fraudstream.monitoring.metrics import (
     DRIFT_PORT,
@@ -33,8 +35,7 @@ from fraudstream.monitoring.metrics import (
     fetch_pipeline_gauges,
 )
 from fraudstream.pipelines.training_pipeline import training_pipeline
-from fraudstream.registry.model_aliases import CHAMPION, ModelAliases
-from fraudstream.registry.model_loader import CAPTURE_RATE_TAG
+from fraudstream.registry.model_loader import Baseline, load_baseline
 from fraudstream.settings import Settings
 from fraudstream.sim_clock import SimClock, sim_clock
 from fraudstream.training.train_baseline import load_model_config
@@ -81,18 +82,6 @@ class TriggerConfig(NamedTuple):
     poll_seconds: float
 
 
-class Baseline(NamedTuple):
-    """What the live capture rate is compared with.
-
-    Attributes:
-        model_version: Number of the champion version.
-        capture_rate: Share of the holdout fraud that this version catches.
-    """
-
-    model_version: str
-    capture_rate: float
-
-
 def load_trigger_config(path: Path = MONITORING_CONFIG_PATH) -> TriggerConfig:
     """Read the limits of the trigger.
 
@@ -113,28 +102,6 @@ def load_trigger_config(path: Path = MONITORING_CONFIG_PATH) -> TriggerConfig:
             f"{path} needs retrain_trigger values above 0 and a max_capture_drop below 1"
         )
     return config
-
-
-def load_baseline(client: MlflowClient, model_name: str) -> Baseline:
-    """Read the capture rate that the training pipeline stored with the champion.
-
-    Args:
-        client: Client for the store that holds the model.
-        model_name: Name of the model in the registry.
-
-    Returns:
-        The baseline.
-
-    Raises:
-        ModelRegistryError: If there is no champion, or it was trained before the rate was stored.
-    """
-    version = ModelAliases(client, model_name).get(CHAMPION)
-    if version is None:
-        raise ModelRegistryError(f"{model_name} has no {CHAMPION}")
-    tags = client.get_model_version(model_name, version).tags
-    if CAPTURE_RATE_TAG not in tags:
-        raise ModelRegistryError(f"{model_name} version {version} has no {CAPTURE_RATE_TAG}")
-    return Baseline(version, float(tags[CAPTURE_RATE_TAG]))
 
 
 def find_signals(
@@ -297,6 +264,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     settings = Settings()
     read_baseline = partial(load_baseline, select_server(settings), options.model_name)
     read_baseline()  # A champion without one must fail now, not at the first drift.
+    serve_alert_webhook(load_webhook_port())
     reader = GaugeReader()
     with create_postgres_connection(settings) as connection:
         trigger = RetrainTrigger(

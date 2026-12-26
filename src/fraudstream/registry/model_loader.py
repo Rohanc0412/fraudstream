@@ -55,6 +55,18 @@ class LiveModels(NamedTuple):
     challenger: LoadedModel | None
 
 
+class Baseline(NamedTuple):
+    """What the live capture rate is compared with.
+
+    Attributes:
+        model_version: Number of the champion version.
+        capture_rate: Share of the holdout fraud that this version catches.
+    """
+
+    model_version: str
+    capture_rate: float
+
+
 def load_version(client: MlflowClient, model_name: str, version: str) -> LoadedModel:
     """Load one model version.
 
@@ -98,6 +110,28 @@ def load_alias(client: MlflowClient, model_name: str, alias: str) -> LoadedModel
     if version is None:
         raise ModelRegistryError(f"{model_name} has no {alias}")
     return load_version(client, model_name, version)
+
+
+def load_baseline(client: MlflowClient, model_name: str) -> Baseline:
+    """Read the capture rate that the training pipeline stored with the champion.
+
+    Args:
+        client: Client for the store that holds the model.
+        model_name: Name of the model in the registry.
+
+    Returns:
+        The baseline.
+
+    Raises:
+        ModelRegistryError: If there is no champion, or it was trained before the rate was stored.
+    """
+    version = ModelAliases(client, model_name).get(CHAMPION)
+    if version is None:
+        raise ModelRegistryError(f"{model_name} has no {CHAMPION}")
+    tags = client.get_model_version(model_name, version).tags
+    if CAPTURE_RATE_TAG not in tags:
+        raise ModelRegistryError(f"{model_name} version {version} has no {CAPTURE_RATE_TAG}")
+    return Baseline(version, float(tags[CAPTURE_RATE_TAG]))
 
 
 class LiveModelWatcher:

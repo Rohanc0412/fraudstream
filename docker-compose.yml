@@ -174,14 +174,31 @@ services:
 
   prometheus:
     image: prom/prometheus:v3.17.0
+    # The pipelines run on the host. Docker Desktop knows this name by itself, Docker on Linux not.
+    extra_hosts: &host-gateway
+      - host.docker.internal:host-gateway
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
       - prometheus-data:/prometheus
     healthcheck:
       <<: *healthcheck
       test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"]
+
+  # Sends alerts to the retrain trigger on the host, which logs them.
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    extra_hosts: *host-gateway
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./observability/prometheus/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9093/-/ready"]
 
   grafana:
     image: grafana/grafana:13.4.0
@@ -216,4 +233,5 @@ volumes:
   mlflow-artifacts:
   prefect-data:
   prometheus-data:
+  alertmanager-data:
   grafana-data:

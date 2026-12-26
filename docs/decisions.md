@@ -1560,3 +1560,51 @@ other one costs.
   both.
 - After a replay, `make train` still compares on the old period. Use the retrain trigger to replace
   a champion that has to handle new fraud.
+
+## ADR-0048: Alerts that inform, with limits checked against the config
+
+### Context
+
+The retrain trigger acts on drift, but nobody saw that something was wrong without reading logs. Two
+components now judge the same gauges, and they must not disagree or both start a training.
+
+### Decision
+
+- Alerts only inform. Alertmanager posts them to the retrain trigger, whose receiver
+  (`alert_webhook.py`) writes them to the log and has no access to the trigger or the training.
+- `DriftHigh` and `CaptureDrop` use the limits of the trigger, including the minimum of 50 frauds.
+- The numbers are written in `alert_rules.yml`, and a unit test compares each of them with
+  `config/monitoring.yaml`. A second test runs the rules in promtool with values right at and beyond
+  each limit, and takes the expected alerts from the trigger's own `find_signals`.
+- The label pipeline exports the champion's capture rate as `capture_rate_baseline`, because
+  Prometheus cannot read MLflow. Unlike the trigger, it goes on without a baseline.
+- `ScorerDown` covers a target that is down and one that is missing. An error that stops the scorer
+  resets its counters, so `ScorerErrors` cannot see it, and the address of a stopped container
+  leaves the DNS.
+- `CanaryDeclineSpike` compares the difference of the two decline rates, not their ratio. With about
+  1% declines, a ratio doubles by chance in a small sample.
+- `CanaryDeclineSpike` and `ScorerErrors` count over 10 minutes of real time, as Prometheus knows no
+  other. Nothing is decided from them, so the event-time rule (ADR-0003) is not affected.
+- The dashboard Scoring was extended and its file renamed. Its address stays the same.
+
+### Alternatives considered
+
+- Generating `alert_rules.yml` from the config: no number appears twice, but generated files do not
+  belong in Git, and `docker compose up` would then fail until a script has run.
+- Exporting the limits as gauges: rules without numbers, but an alert would depend on one more
+  series, and its rule would not say when it fires.
+- Letting the alerts start the training, instead of the trigger: Alertmanager repeats its messages
+  and knows no event time, so the cooldown would have to be built again.
+- Counting dead letters in `ScorerErrors`: they are mistakes of the sender, not of the scorer. They
+  are on the dashboard.
+
+### Consequences
+
+- A changed limit needs an edit in two files. The test names the alert that was forgotten.
+- `ScorerDown` fires after `make up` until `make scorer` has run.
+- `CanaryDeclineSpike` needs decisions of both roles, so it cannot fire at a canary share of 100%.
+- Alerts reach the log only while the trigger runs. Prometheus and Alertmanager show them anyway.
+- With Docker on Linux, containers cannot reach the pipelines and the trigger, which listen on
+  127.0.0.1. The drift and capture alerts then have no data.
+- The kind cluster has the dashboard, but neither Alertmanager nor the rules, because the pipelines
+  do not run there.

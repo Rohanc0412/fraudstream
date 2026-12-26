@@ -38,7 +38,7 @@ Purpose: map each concept to the file and function that implements it.
 | Model hot swap | `registry/model_loader.py` | `LiveModelWatcher` | Polls aliases in a thread, swaps both at once |
 | Scorer metrics | `monitoring/metrics.py` | `serve_scorer_metrics` | Prometheus client over HTTP |
 | Latency histogram | `monitoring/metrics.py` | `observe_decision_latency` | Now minus the header `sent_at` |
-| Consumer lag | `observability/grafana/dashboards/scoring.json` | Panel "Consumer lag" | End offset minus committed offset |
+| Consumer lag | `observability/grafana/dashboards/fraudstream.json` | Panel "Consumer lag" | End offset minus committed offset |
 | Dashboard as code | `observability/grafana/provisioning/dashboards/fraudstream.yml` | `providers` | Grafana loads the files in Git |
 | Dashboard queries tested | `tests/integration/test_prometheus_metrics.py` | `test_dashboard_queries_*` | Runs each query during a replay |
 | Crash at every step | `tests/unit/streaming/test_scoring_consumer.py` | `test_run_crash_*` | Stops before and after each write |
@@ -99,6 +99,11 @@ Purpose: map each concept to the file and function that implements it.
 | Retrain signals | `monitoring/retrain_trigger.py` | `find_signals` | Three values against their limits; unknown ones never fire |
 | Cooldown in event time | `monitoring/retrain_trigger.py` | `RetrainTrigger.check` | Compares the `SimClock` with the latest row in Postgres |
 | Gauges read by another process | `monitoring/metrics.py` | `fetch_pipeline_gauges` | HTTP and the Prometheus text parser |
+| Alert rules | `observability/prometheus/alert_rules.yml` | `DriftHigh` and 4 more | PromQL on the gauges and counters |
+| Limits shared by config and alerts | `tests/unit/monitoring/test_alert_webhook.py` | `test_alert_rules_have_*` | Compares every number in the rules with the config |
+| Alerts agree with the trigger | `tests/integration/test_alert_rules.py` | `test_alert_rules_fire_*` | `promtool test rules` with the results of `find_signals` |
+| Alerts in the trigger's log | `monitoring/alert_webhook.py` | `serve_alert_webhook` | HTTP server that only logs |
+| Capture rate to compare with, as a gauge | `pipelines/label_pipeline.py` | `load_capture_baseline` | Champion's tag; unknown if MLflow is away |
 | Baseline capture rate | `training/thresholds.py` | `capture_rate` | Fraud at or above the review threshold, a tag of the version |
 | Data of a retraining | `training/recent_training_data.py` | `collect_labelled_rows` | Decisions joined to released labels, older rows from the feature table |
 | Splits of a retraining | `data/time_split.py` | `split_recent` | Latest months, counted back from the last released label |

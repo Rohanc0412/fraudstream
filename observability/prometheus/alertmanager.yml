@@ -1,0 +1,14 @@
+# Sends every alert to the retrain trigger (`make retrain-trigger`), which writes it to its log and
+# does nothing else with it. While the trigger does not run, alerts show only at port 9093.
+route:
+  receiver: retrain-trigger
+  group_by: [alertname]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+
+receivers:
+  - name: retrain-trigger
+    webhook_configs:
+      # The port is alerts.webhook_port in config/monitoring.yaml.
+      - url: http://host.docker.internal:8005/alerts

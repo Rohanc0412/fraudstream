@@ -68,6 +68,10 @@ DEAD_LETTERS = Counter("dlq_total", "Messages that failed validation and went to
 DUPLICATES_SKIPPED = Counter(
     "duplicates_skipped_total", "Transactions skipped because they were already processed."
 )
+CANARY_PCT = Gauge(
+    "canary_pct",
+    "Percentage of transactions routed to the challenger, as last read; NaN before the first one.",
+)
 # Registries of their own, because each process imports this whole module and would also show the
 # gauges that only another one sets.
 DRIFT_REGISTRY = CollectorRegistry()
@@ -103,6 +107,11 @@ CAPTURE_RATE = Gauge(
     "Share of the fraud in recently released labels that was reviewed or declined; NaN if unknown.",
     registry=LABEL_REGISTRY,
 )
+CAPTURE_RATE_BASELINE = Gauge(
+    "capture_rate_baseline",
+    "Share of the holdout fraud that the champion catches; NaN if unknown.",
+    registry=LABEL_REGISTRY,
+)
 FRAUD_DOLLARS_CAUGHT = Gauge(
     "fraud_dollars_caught",
     "Amount of the fraud in recently released labels that was reviewed or declined.",
@@ -125,8 +134,8 @@ LIVE_MEASURED_AT = Gauge(
 )
 # Gauges start at 0, which would read as a measured value before the first run.
 for _gauge in (
-    *(DRIFT_SHARE, SCORE_PSI, DRIFT_MEASURED_AT, LIVE_MEASURED_AT),
-    *(LIVE_PR_AUC, CAPTURE_RATE, FRAUD_DOLLARS_CAUGHT, LABELS_RELEASED, FRAUD_IN_WINDOW),
+    *(CANARY_PCT, DRIFT_SHARE, SCORE_PSI, DRIFT_MEASURED_AT, LIVE_MEASURED_AT, LIVE_PR_AUC),
+    *(CAPTURE_RATE, CAPTURE_RATE_BASELINE, FRAUD_DOLLARS_CAUGHT, LABELS_RELEASED, FRAUD_IN_WINDOW),
 ):
     _gauge.set(float("nan"))
 # Starts every kind at 0, or Prometheus would miss the increase from nothing to the first error.
@@ -183,6 +192,7 @@ def export_drift(
 def export_live_performance(
     live_pr_auc: float | None,
     capture_rate: float | None,
+    capture_rate_baseline: float | None,
     fraud_dollars_caught: float,
     labels_released: int,
     fraud_in_window: int,
@@ -193,6 +203,7 @@ def export_live_performance(
     Args:
         live_pr_auc: Average precision of the scores; None if unknown.
         capture_rate: Share of the fraud that was reviewed or declined; None if unknown.
+        capture_rate_baseline: Capture rate of the champion on holdout; None if unknown.
         fraud_dollars_caught: Amount of the fraud that was reviewed or declined.
         labels_released: Number of labels released since the first transaction.
         fraud_in_window: Number of frauds that the capture rate is measured on.
@@ -200,6 +211,9 @@ def export_live_performance(
     """
     LIVE_PR_AUC.set(float("nan") if live_pr_auc is None else live_pr_auc)
     CAPTURE_RATE.set(float("nan") if capture_rate is None else capture_rate)
+    CAPTURE_RATE_BASELINE.set(
+        float("nan") if capture_rate_baseline is None else capture_rate_baseline
+    )
     FRAUD_DOLLARS_CAUGHT.set(fraud_dollars_caught)
     LABELS_RELEASED.set(labels_released)
     FRAUD_IN_WINDOW.set(fraud_in_window)

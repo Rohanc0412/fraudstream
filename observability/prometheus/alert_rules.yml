@@ -1,0 +1,57 @@
+# Alerts that make problems visible in Prometheus, in Alertmanager and in the log of the retrain
+# trigger. They never start a retraining: `make retrain-trigger` decides that from the gauges.
+#
+# Every number comes from config/monitoring.yaml, which Prometheus cannot read. Change it there
+# first; tests/unit/monitoring/test_alert_webhook.py fails while the two files differ.
+groups:
+  - name: fraudstream
+    rules:
+      # The gauges already cover a whole simulated week or month, so these two need no `for`.
+      # Limits: drift.share_alert_threshold and retrain_trigger.max_score_psi.
+      - alert: DriftHigh
+        expr: drift_share > 0.4 or score_psi > 0.2
+        labels:
+          severity: warning
+        annotations:
+          summary: The latest week of transactions differs from the champion's training data
+
+      # Limits: retrain_trigger.max_capture_drop and retrain_trigger.min_fraud.
+      - alert: CaptureDrop
+        expr: capture_rate < (1 - 0.2) * capture_rate_baseline and fraud_in_window >= 50
+        labels:
+          severity: critical
+        annotations:
+          summary: The live model catches a much smaller share of the fraud than on holdout
+
+      # Limits: alerts.window_minutes, alerts.max_decline_increase and alerts.min_canary_decisions.
+      # A role without any decline has no series, hence `or vector(0)`.
+      - alert: CanaryDeclineSpike
+        expr: >-
+          sum(increase(decisions_total{model_role="challenger", decision="decline"}[10m]))
+          / sum(increase(decisions_total{model_role="challenger"}[10m]))
+          - (sum(increase(decisions_total{model_role="champion", decision="decline"}[10m])) or vector(0))
+          / sum(increase(decisions_total{model_role="champion"}[10m]))
+          > 0.02
+          and sum(increase(decisions_total{model_role="challenger"}[10m])) >= 200
+        labels:
+          severity: critical
+        annotations:
+          summary: The challenger declines a much larger share of the transactions than the champion
+
+      # Limits: alerts.window_minutes and alerts.max_scorer_errors.
+      - alert: ScorerErrors
+        expr: sum by (kind) (increase(scoring_errors_total[10m])) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "The scorer keeps running, but reports errors of the kind {{ $labels.kind }}"
+
+      # Limit: alerts.scorer_down_minutes. A crashed container leaves the DNS, so its target is
+      # missing instead of down; a container that is starting is down.
+      - alert: ScorerDown
+        expr: up{job="scorer"} == 0 or absent(up{job="scorer"})
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: No scorer answers at its metrics port, so transactions may be waiting

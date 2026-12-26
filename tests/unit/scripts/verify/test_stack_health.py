@@ -17,6 +17,7 @@ def test_build_checks_covers_every_service(settings: Settings) -> None:
         "Prefect /api/health",
         "Prometheus /-/ready",
         "Grafana /api/health",
+        "Alertmanager /-/ready",
         "Redis PING",
         "Redpanda rpk cluster info",
         "Postgres login from host",
