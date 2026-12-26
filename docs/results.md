@@ -531,6 +531,18 @@ In an earlier run without a pause between the steps, transactions were sent as f
 shadow step then ended when only 84 of its 1,000 transactions had been scored, because the scorer had
 reached the end on one partition first. The check stopped that rollout with `too_few_decisions`.
 
+In CI, the same test once stopped its healthy challenger at 10% (run of 2026-12-26 on `main`, GitHub's
+Linux runner), when the check had only the ratio of 1.5:
+
+| Model | Decisions | p99 |
+| --- | --- | --- |
+| Champion | 2,249 | 14.6 ms |
+| Challenger | 251 | 27.4 ms |
+
+That is 1.9 times the champion's p99, but 13 ms more. Since
+[ADR-0051](decisions.md#adr-0051-a-slower-challenger-fails-only-above-a-ratio-and-an-increase), the
+difference must also be more than 50 ms.
+
 ## Rollback
 
 Measured on 2026-12-26 on the same machine, on Windows. Single run of `make verify-t28-stack`: one

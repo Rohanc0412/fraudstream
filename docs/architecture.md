@@ -252,7 +252,7 @@ until the end. The health check compares both models over the window of the step
 | --- | --- | --- |
 | `too_few_decisions` | A model decided fewer than 200 transactions in the window or, in the shadow step, the challenger scored fewer | `health_check.min_decisions` |
 | `error_rate` | The challenger failed on more than 0.1% of the transactions | `health_check.max_error_rate` |
-| `p99_latency` | Its p99 from sending to decision is more than 1.5 times the champion's. Not checked in the shadow step, where it decides nothing | `health_check.max_p99_ratio` |
+| `p99_latency` | Its p99 from sending to decision is more than 1.5 times the champion's and more than 50 ms above it. Not checked in the shadow step, where it decides nothing | `health_check.max_p99_ratio`, `health_check.min_p99_increase_seconds` |
 | `decline_rate` | It declines more than 1 percentage point more than the champion | `promotion_gate.max_false_decline_rate` in `config/model.yaml`, as in the gate |
 
 The other limits and the lengths of the steps are in `config/rollout.yaml`. The champion's decline

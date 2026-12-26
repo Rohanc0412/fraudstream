@@ -56,6 +56,8 @@ class HealthLimits(NamedTuple):
 
     Attributes:
         max_p99_ratio: Largest p99 latency of the challenger relative to the champion's.
+        min_p99_increase_seconds: How far the challenger's p99 must also be above the champion's to
+            count as a problem.
         max_error_rate: Largest share of transactions on which the challenger may fail.
         min_decisions: Fewest transactions per model.
         max_decline_increase: How far the challenger's decline rate may be above the champion's; the
@@ -63,6 +65,7 @@ class HealthLimits(NamedTuple):
     """
 
     max_p99_ratio: float
+    min_p99_increase_seconds: float
     max_error_rate: float
     min_decisions: int
     max_decline_increase: float
@@ -120,14 +123,20 @@ def load_health_limits(path: Path = ROLLOUT_CONFIG_PATH) -> HealthLimits:
         The limits, with the decline limit of the promotion gate.
 
     Raises:
-        ConfigurationError: If a ratio or count is not positive, or the error rate is not from 0 to
-            below 1.
+        ConfigurationError: If a ratio or count is not positive, the latency increase is negative,
+            or the error rate is not from 0 to below 1.
     """
     values = yaml.safe_load(path.read_text(encoding="utf-8"))["health_check"]
     limits = HealthLimits(**values, max_decline_increase=load_gate_config().max_false_decline_rate)
-    if min(limits.max_p99_ratio, limits.min_decisions) <= 0 or not 0 <= limits.max_error_rate < 1:
+    is_valid = (
+        min(limits.max_p99_ratio, limits.min_decisions) > 0
+        and limits.min_p99_increase_seconds >= 0
+        and 0 <= limits.max_error_rate < 1
+    )
+    if not is_valid:
         raise ConfigurationError(
-            f"{path} needs health_check values above 0 and a max_error_rate from 0 to below 1"
+            f"{path} needs health_check values above 0, a min_p99_increase_seconds of at least 0"
+            " and a max_error_rate from 0 to below 1"
         )
     return limits
 
@@ -204,7 +213,10 @@ def find_problems(metrics: StepMetrics, limits: HealthLimits, canary_pct: int) -
             metrics.champion_p99_seconds is not None
             and metrics.challenger_p99_seconds is not None
             and metrics.challenger_p99_seconds
-            <= limits.max_p99_ratio * metrics.champion_p99_seconds
+            <= max(  # Over both limits, because a ratio of two small p99s is mostly noise.
+                limits.max_p99_ratio * metrics.champion_p99_seconds,
+                metrics.champion_p99_seconds + limits.min_p99_increase_seconds,
+            )
         ),
         DECLINE_RATE: metrics.champion_decline_rate is not None
         and metrics.challenger_decline_rate is not None

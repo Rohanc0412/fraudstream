@@ -13,5 +13,8 @@ steps:
 # champion is promotion_gate.max_false_decline_rate in config/model.yaml, as in the gate.
 health_check:
   max_p99_ratio: 1.5 # p99 latency of the challenger's decisions divided by that of the champion's
+  # Seconds by which the challenger's p99 must also be above the champion's to fail; 0 leaves only the
+  # ratio. A few slow decisions double a p99 of 15 ms.
+  min_p99_increase_seconds: 0.05
   max_error_rate: 0.001 # Errors caused by the challenger per transaction that it should score
   min_decisions: 200 # Fewest decisions per model; with fewer, the p99 says little
