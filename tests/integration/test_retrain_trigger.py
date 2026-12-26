@@ -290,7 +290,7 @@ def test_alert_capture_drop_reaches_trigger_without_second_retraining(
     webhook.shutdown()
     webhook.server_close()
 
-    assert len(results) == 4
+    assert len(results) == 5
     assert all(results.values())
     # Only the trigger's own decision, made from the same gauges.
     assert len(fired_at) == 1

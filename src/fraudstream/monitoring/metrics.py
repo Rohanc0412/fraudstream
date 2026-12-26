@@ -6,12 +6,15 @@ that the pipeline stages may use. The replayer stamps each message with it, so t
 sending to decision can be measured. Everything else runs on event time.
 """
 
+import json
 import math
 import time
+import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import get_args
 
 import yaml
 from prometheus_client import (
@@ -23,6 +26,8 @@ from prometheus_client import (
     start_http_server,
 )
 from prometheus_client.parser import text_string_to_metric_families
+
+from fraudstream.data.event_models import ModelRole
 
 MONITORING_CONFIG_PATH = Path("config/monitoring.yaml")
 NANOSECONDS_PER_SECOND = 1e9
@@ -42,6 +47,7 @@ MODEL_REFRESH = "model_refresh"
 EVENT_TO_DECISION_SECONDS = Histogram(
     "event_to_decision_seconds",
     "Wall-clock time from sending a transaction until its decision is stored and published.",
+    ["model_role"],
     # Percentiles are interpolated within a bucket, so the buckets are finer where the load test has
     # them: 10 to 100 ms at a steady load, 5 to 20 s with a full queue.
     buckets=(
@@ -107,6 +113,12 @@ CAPTURE_RATE = Gauge(
     "Share of the fraud in recently released labels that was reviewed or declined; NaN if unknown.",
     registry=LABEL_REGISTRY,
 )
+CAPTURE_RATE_BY_VERSION = Gauge(
+    "capture_rate_by_version",
+    "The capture rate of each model version on the fraud that it decided; missing without fraud.",
+    ["model_version"],
+    registry=LABEL_REGISTRY,
+)
 CAPTURE_RATE_BASELINE = Gauge(
     "capture_rate_baseline",
     "Share of the holdout fraud that the champion catches; NaN if unknown.",
@@ -141,6 +153,9 @@ for _gauge in (
 # Starts every kind at 0, or Prometheus would miss the increase from nothing to the first error.
 for _kind in (SHADOW_SCORING, CHALLENGER_LOAD, MODEL_REFRESH):
     SCORING_ERRORS.labels(_kind)
+# The same for the first decision of each role.
+for _role in get_args(ModelRole.__value__):
+    EVENT_TO_DECISION_SECONDS.labels(_role)
 
 
 def read_wall_clock_ns() -> int:
@@ -152,18 +167,21 @@ def read_wall_clock_ns() -> int:
     return time.time_ns()
 
 
-def observe_decision_latency(sent_at: str | bytes | None) -> None:
+def observe_decision_latency(sent_at: str | bytes | None, model_role: ModelRole) -> None:
     """Record how long a decision took, if the sender said when it sent the transaction.
 
     Args:
         sent_at: Value of the header SENT_AT_HEADER. It comes from outside, so a missing or invalid
             value is not recorded instead of raising.
+        model_role: Role of the model that made the decision.
     """
     if not isinstance(sent_at, bytes) or not sent_at.isdigit() or len(sent_at) > MAX_NS_DIGITS:
         return
     elapsed_ns = read_wall_clock_ns() - int(sent_at)
     # The clocks of two machines can differ by more than the latency.
-    EVENT_TO_DECISION_SECONDS.observe(max(elapsed_ns, 0) / NANOSECONDS_PER_SECOND)
+    EVENT_TO_DECISION_SECONDS.labels(model_role).observe(
+        max(elapsed_ns, 0) / NANOSECONDS_PER_SECOND
+    )
 
 
 def export_drift(
@@ -193,6 +211,7 @@ def export_live_performance(
     live_pr_auc: float | None,
     capture_rate: float | None,
     capture_rate_baseline: float | None,
+    capture_rate_by_version: Mapping[str, float],
     fraud_dollars_caught: float,
     labels_released: int,
     fraud_in_window: int,
@@ -204,6 +223,7 @@ def export_live_performance(
         live_pr_auc: Average precision of the scores; None if unknown.
         capture_rate: Share of the fraud that was reviewed or declined; None if unknown.
         capture_rate_baseline: Capture rate of the champion on holdout; None if unknown.
+        capture_rate_by_version: Capture rate of each model version that decided fraud.
         fraud_dollars_caught: Amount of the fraud that was reviewed or declined.
         labels_released: Number of labels released since the first transaction.
         fraud_in_window: Number of frauds that the capture rate is measured on.
@@ -214,6 +234,9 @@ def export_live_performance(
     CAPTURE_RATE_BASELINE.set(
         float("nan") if capture_rate_baseline is None else capture_rate_baseline
     )
+    CAPTURE_RATE_BY_VERSION.clear()
+    for version, version_rate in capture_rate_by_version.items():
+        CAPTURE_RATE_BY_VERSION.labels(version).set(version_rate)
     FRAUD_DOLLARS_CAUGHT.set(fraud_dollars_caught)
     LABELS_RELEASED.set(labels_released)
     FRAUD_IN_WINDOW.set(fraud_in_window)
@@ -279,6 +302,29 @@ def fetch_pipeline_gauges(port_name: str, path: Path = MONITORING_CONFIG_PATH) -
         for sample in metric.samples
         if not sample.labels and not math.isnan(sample.value)
     }
+
+
+def query_prometheus(url: str, expression: str, at: float | None = None) -> float | None:
+    """Run a PromQL query that gives one number.
+
+    Args:
+        url: Base URL of Prometheus.
+        expression: The query.
+        at: Unix time for which it is evaluated; None means now.
+
+    Returns:
+        The number; None if there is not exactly one result or it is not a number.
+
+    Raises:
+        OSError: If Prometheus does not answer in time.
+    """
+    parameters = {"query": expression} | ({} if at is None else {"time": str(at)})
+    with urllib.request.urlopen(  # noqa: S310 - address from our settings
+        f"{url}/api/v1/query?{urllib.parse.urlencode(parameters)}", timeout=FETCH_TIMEOUT_SECONDS
+    ) as response:
+        results = json.load(response)["data"]["result"]
+    value = float(results[0]["value"][1]) if len(results) == 1 else math.nan
+    return None if math.isnan(value) else value
 
 
 def _serve_on_host(port_name: str, path: Path, registry: CollectorRegistry) -> None:

@@ -4,14 +4,12 @@ The load test (scripts/run_load_test.py) calls it once the replay is over.
 """
 
 import json
-import math
-import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import NamedTuple
 
 from fraudstream.exceptions import LoadTestError
-from scripts.scorer_group import REPO_ROOT, TIMEOUT_SECONDS
+from fraudstream.monitoring import metrics
+from scripts.scorer_group import REPO_ROOT
 
 DASHBOARD_PATH = REPO_ROOT / "observability" / "grafana" / "dashboards" / "fraudstream.json"
 
@@ -46,13 +44,8 @@ def query_prometheus(url: str, expression: str, at: float) -> float:
     Raises:
         LoadTestError: If there is no result, for example because nothing was scraped.
     """
-    parameters = urllib.parse.urlencode({"query": expression, "time": at})
-    with urllib.request.urlopen(  # noqa: S310 - address from our settings
-        f"{url}/api/v1/query?{parameters}", timeout=TIMEOUT_SECONDS
-    ) as response:
-        results = json.load(response)["data"]["result"]
-    value = float(results[0]["value"][1]) if len(results) == 1 else math.nan
-    if math.isnan(value):
+    value = metrics.query_prometheus(url, expression, at)
+    if value is None:
         raise LoadTestError(f"Prometheus has no single result for {expression}")
     return value
 
@@ -94,8 +87,8 @@ def measure(url: str, seconds: int, ended_at: float) -> Measurement:
         for legend in ("p50", "p99")
     )
     lag = read_dashboard_query("Consumer lag", "lag")
-    # Counts the observations of the latency, one per decision. Unlike decisions_total, it has no
-    # labels, so it starts at 0 with the scorer and no first value is lost.
+    # Counts the observations of the latency, one per decision. Unlike decisions_total, it
+    # starts at 0 for every label, so no first value is lost.
     rate = f"sum(rate(event_to_decision_seconds_count[{seconds}s]))"
     return Measurement(
         events_per_second=query_prometheus(url, rate, ended_at),

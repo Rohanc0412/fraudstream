@@ -1,2 +1,14 @@
 # Transactions that the scorer handles between two reads of the rollout keys in Redis.
 controls_refresh_events: 100
+# Rollout of a retrained model that passed the promotion gate.
+steps:
+  shadow_days: 3 # Days of event time in which the challenger scores everything and decides nothing
+  canary_pcts: [10, 50, 100] # Shares of the transactions that the challenger decides, step by step
+  canary_days: 3 # Days of event time at each share
+  poll_seconds: 5 # Seconds of real time between two looks at the decisions table
+# Limits for going from one step to the next. How much more the challenger may decline than the
+# champion is promotion_gate.max_false_decline_rate in config/model.yaml, as in the gate.
+health_check:
+  max_p99_ratio: 1.5 # p99 latency of the challenger's decisions divided by that of the champion's
+  max_error_rate: 0.001 # Errors caused by the challenger per transaction that it should score
+  min_decisions: 200 # Fewest decisions per model; with fewer, the p99 says little

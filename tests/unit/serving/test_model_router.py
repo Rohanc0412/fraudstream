@@ -10,12 +10,14 @@ from fakeredis import FakeRedis
 from fraudstream.exceptions import ConfigurationError
 from fraudstream.registry.model_loader import LiveModels, LoadedModel
 from fraudstream.serving.model_router import (
+    RolloutControls,
     RolloutControlsCache,
     decide,
     load_refresh_events,
     pick_model,
     read_rollout_controls,
     route,
+    write_rollout_controls,
 )
 
 pytestmark = pytest.mark.unit
@@ -94,6 +96,15 @@ def test_read_rollout_controls_returns_stored_canary_pct(stored: str, canary_pct
 @pytest.mark.parametrize(("stored", "is_shadow_on"), [("on", True), ("off", False)])
 def test_read_rollout_controls_returns_stored_shadow(stored: str, is_shadow_on: bool) -> None:
     assert read_rollout_controls(make_client(shadow=stored)).is_shadow_on is is_shadow_on
+
+
+@pytest.mark.parametrize("controls", [RolloutControls(10, True), RolloutControls(0, False)])
+def test_write_rollout_controls_is_read_back(controls: RolloutControls) -> None:
+    client = make_client(canary_pct="50", shadow="on")
+
+    write_rollout_controls(client, controls)
+
+    assert read_rollout_controls(client) == controls
 
 
 @pytest.mark.parametrize("stored", ["-1", "101", "2.5", "all", ""])

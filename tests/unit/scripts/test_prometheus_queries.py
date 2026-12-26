@@ -2,11 +2,11 @@
 
 import io
 import json
+import urllib.request
 
 import pytest
 
 from fraudstream.exceptions import LoadTestError
-from scripts import prometheus_queries
 from scripts.prometheus_queries import measure, query_prometheus, read_dashboard_query
 
 pytestmark = pytest.mark.unit
@@ -21,7 +21,7 @@ def answer_with(monkeypatch: pytest.MonkeyPatch, *values: str) -> list[str]:
         urls.append(url)
         return io.StringIO(json.dumps({"data": {"result": results}}))
 
-    monkeypatch.setattr(prometheus_queries.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     return urls
 
 

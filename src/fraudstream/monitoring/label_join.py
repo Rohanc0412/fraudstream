@@ -19,7 +19,7 @@ from fraudstream.monitoring.metrics import MONITORING_CONFIG_PATH
 from fraudstream.training.evaluation import has_both_classes, pr_auc, validate_scores
 
 CAUGHT_DECISIONS = ("review", "decline")
-JOINED_COLUMNS = ["is_fraud", "score", "decision", "amt"]
+JOINED_COLUMNS = ["is_fraud", "score", "decision", "amt", "model_version"]
 
 COUNT_RELEASED = """
     SELECT count(*)
@@ -29,7 +29,7 @@ COUNT_RELEASED = """
 # A LEFT JOIN, because fraud that never got a decision was not caught either.
 SELECT_JOINED = """
     SELECT labels.is_fraud, decisions.score, decisions.decision,
-        (decisions.features ->> 'amt')::double precision
+        (decisions.features ->> 'amt')::double precision, decisions.model_version
     FROM labels LEFT JOIN decisions USING (trans_num)
     WHERE labels.source = 'chargeback' AND labels.available_at > %s AND labels.available_at <= %s
 """
@@ -60,6 +60,18 @@ class LivePerformance(NamedTuple):
     live_pr_auc: float | None
     capture_rate: float | None
     fraud_dollars_caught: float
+
+
+class VersionCapture(NamedTuple):
+    """How much fraud one model version caught.
+
+    Attributes:
+        capture_rate: Share of the fraud it decided that it reviewed or declined.
+        fraud_count: Number of frauds it decided. With few, the rate says little.
+    """
+
+    capture_rate: float
+    fraud_count: int
 
 
 def load_live_performance_config(path: Path = MONITORING_CONFIG_PATH) -> LivePerformanceConfig:
@@ -133,6 +145,27 @@ def compute_live_performance(joined: pd.DataFrame) -> LivePerformance:
         capture_rate=int(is_caught.sum()) / fraud_count if fraud_count else None,
         fraud_dollars_caught=float(joined.loc[is_caught, "amt"].sum()),
     )
+
+
+def compute_capture_by_version(joined: pd.DataFrame) -> dict[str, VersionCapture]:
+    """Measure each model version on the fraud that it decided itself.
+
+    After a promotion, the window still holds fraud that the old champion decided. Here, the new one
+    has its own rate from its first released label on.
+
+    Args:
+        joined: Output of join_released_labels; not modified.
+
+    Returns:
+        Result by model version, without versions that decided no fraud. Fraud without a decision
+        belongs to no version, so it lowers only the overall capture rate.
+    """
+    fraud = joined[joined["is_fraud"].astype(bool)]
+    is_caught = fraud["decision"].isin(CAUGHT_DECISIONS)
+    return {
+        str(version): VersionCapture(float(caught.mean()), len(caught))
+        for version, caught in is_caught.groupby(fraud["model_version"])
+    }
 
 
 def _compute_live_pr_auc(joined: pd.DataFrame) -> float | None:

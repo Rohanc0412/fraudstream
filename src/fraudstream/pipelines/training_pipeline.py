@@ -5,7 +5,8 @@ choose_thresholds, register, gate_and_promote. It upholds two design rules: spli
 tuning and thresholds use val while the reported metrics and the gate use holdout; and thresholds
 are tags of the model version. A new version becomes champion only if it passes the gate or is the
 first one. With an event time as ``now``, the flow retrains on the latest labelled months instead of
-the fixed splits; the retrain trigger starts it that way.
+the fixed splits; the retrain trigger starts it that way. A version that passes then becomes
+challenger, for the rollout pipeline.
 
 Usage: uv run python -m fraudstream.pipelines.training_pipeline [--input PATH] [--features-dir PATH]
 [--profile NAME] [--trials N] [--offline]
@@ -257,9 +258,13 @@ def register(model: lgb.Booster, model_name: str, tags: dict[str, str]) -> str:
 
 @task(name="gate_and_promote", cache_policy=NO_CACHE)
 def gate_and_promote(
-    client: MlflowClient, model_name: str, version: str, holdout: pd.DataFrame
+    client: MlflowClient,
+    model_name: str,
+    version: str,
+    holdout: pd.DataFrame,
+    should_roll_out: bool = False,
 ) -> None:
-    """Make a new version the champion if it beats the current one, and log why or why not.
+    """Move an alias to a new version if it beats the champion, and log why or why not.
 
     The run tag ``gate_result`` is ``passed``, ``rejected`` or ``bootstrap``, and ``gate_reasons``
     lists what spoke against the version. ``bootstrap`` means that it became the first champion, so
@@ -270,6 +275,8 @@ def gate_and_promote(
         model_name: Name of the model in the registry.
         version: Number of the new version.
         holdout: Feature table rows of the holdout split.
+        should_roll_out: Make a version that passes the challenger, so that a rollout can promote
+            it, instead of the champion at once.
     """
     aliases = ModelAliases(client, model_name)
     if aliases.bootstrap() == version:
@@ -293,7 +300,9 @@ def gate_and_promote(
             "reasons": reasons,
         },
     )
-    if has_passed:
+    if has_passed and should_roll_out:
+        aliases.set_challenger(version)
+    elif has_passed:
         aliases.promote(version)
 
 
@@ -307,7 +316,7 @@ def training_pipeline(
     model_name: str | None = None,
     now: datetime | None = None,
 ) -> str:
-    """Produce one registered model version and promote it if it beats the champion.
+    """Produce one registered model version, and give it an alias if it beats the champion.
 
     Args:
         input_path: Parquet file from ingestion.
@@ -316,8 +325,9 @@ def training_pipeline(
         n_trials: Number of tuning trials; None uses config/model.yaml.
         is_offline: Log to a local MLflow store instead of the configured server.
         model_name: Registered model that gets the version; None uses the one in config/model.yaml.
-        now: Event time of a retraining, which uses the latest labelled months until then; None
-            uses the splits of the profile.
+        now: Event time of a retraining, which uses the latest labelled months until then
+            and makes a version that passes the gate the challenger; None uses the splits of the
+            profile and makes it the champion at once.
 
     Returns:
         Number of the new version.
@@ -371,7 +381,13 @@ def training_pipeline(
             "registered model", extra={"model_version": version, **split_params, **tags}
         )
 
-        gate_and_promote(create_selected_store_client(), model_name, version, holdout)
+        gate_and_promote(
+            create_selected_store_client(),
+            model_name,
+            version,
+            holdout,
+            should_roll_out=now is not None,
+        )
     return version
 
 

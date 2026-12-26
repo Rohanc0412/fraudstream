@@ -4,8 +4,9 @@ import signal
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Event
 from typing import Self
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 import yaml
@@ -223,6 +224,24 @@ def test_load_trigger_config_invalid_value_raises(tmp_path: Path, name: str, val
 
     with pytest.raises(ConfigurationError, match="retrain_trigger values"):
         load_trigger_config(path)
+
+
+@pytest.mark.parametrize(
+    ("challenger", "is_rolled_out"), [("4", True), ("3", False), (None, False)]
+)
+def test_retrain_and_roll_out_starts_rollout_only_after_gate_pass(
+    monkeypatch: pytest.MonkeyPatch, challenger: str | None, is_rolled_out: bool
+) -> None:
+    rollout, stop, client = Mock(), Event(), Mock()
+    client.get_registered_model.return_value.aliases = (
+        {} if challenger is None else {"challenger": challenger}
+    )
+    monkeypatch.setattr(retrain_trigger, "training_pipeline", Mock(return_value="4"))
+    monkeypatch.setattr(retrain_trigger, "rollout_pipeline", rollout)
+
+    retrain_trigger.retrain_and_roll_out(client, "watched", stop, START)
+
+    assert rollout.call_args_list == ([call("watched", stop)] if is_rolled_out else [])
 
 
 def test_main_retrains_watched_model_until_stopped(

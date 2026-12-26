@@ -2,8 +2,9 @@
 
 A process of its own next to the drift and label pipelines. It reads the gauges that they serve and
 computes no metric itself. When it fires, it stores a row in ``retrain_triggers`` and runs the
-training pipeline on the latest months of labelled data. It upholds the event-time rule: the gauges
-carry the event time of their values, and the cooldown is counted on a SimClock.
+training pipeline on the latest months of labelled data. If the new version passes the promotion
+gate, the rollout pipeline follows. It upholds the event-time rule: the gauges carry the event time
+of their values, and the cooldown is counted on a SimClock.
 
 It also logs the alerts that Alertmanager sends (alert_webhook.py), but never acts on them.
 
@@ -21,6 +22,7 @@ from typing import NamedTuple
 
 import psycopg
 import yaml
+from mlflow import MlflowClient
 
 from fraudstream.clients.mlflow import select_server
 from fraudstream.clients.postgres import create_postgres_connection
@@ -34,7 +36,9 @@ from fraudstream.monitoring.metrics import (
     MONITORING_CONFIG_PATH,
     fetch_pipeline_gauges,
 )
+from fraudstream.pipelines.rollout_pipeline import rollout_pipeline
 from fraudstream.pipelines.training_pipeline import training_pipeline
+from fraudstream.registry.model_aliases import CHALLENGER, ModelAliases
 from fraudstream.registry.model_loader import Baseline, load_baseline
 from fraudstream.settings import Settings
 from fraudstream.sim_clock import SimClock, sim_clock
@@ -146,7 +150,7 @@ class RetrainTrigger:
             load_current_baseline: Reads the champion's baseline; called for each measurement,
                 because the champion can change.
             config: Limits of the trigger.
-            retrain: Starts the training and returns when it is over.
+            retrain: Starts the training and the rollout, and returns when both are over.
             clock: Event-time clock; the measurements advance it.
         """
         self._connection = connection
@@ -243,6 +247,21 @@ class GaugeReader:
         return gauges
 
 
+def retrain_and_roll_out(client: MlflowClient, model_name: str, stop: Event, now: datetime) -> None:
+    """Train a new version and, if it passes the promotion gate, roll it out.
+
+    Args:
+        client: Client for the store that holds the model.
+        model_name: Name of the model in the registry.
+        stop: Set it to end the rollout without a promotion.
+        now: Event time of the trigger.
+    """
+    version = training_pipeline(model_name=model_name, now=now)
+    # Only a version that passed the gate becomes challenger.
+    if ModelAliases(client, model_name).get(CHALLENGER) == version:
+        rollout_pipeline(model_name, stop)
+
+
 def main(arguments: Sequence[str] | None = None) -> None:
     """Watch the gauges and retrain when needed, until the process is told to stop.
 
@@ -262,7 +281,8 @@ def main(arguments: Sequence[str] | None = None) -> None:
         signal.signal(signal_number, lambda *_: stop.set())
 
     settings = Settings()
-    read_baseline = partial(load_baseline, select_server(settings), options.model_name)
+    client = select_server(settings)
+    read_baseline = partial(load_baseline, client, options.model_name)
     read_baseline()  # A champion without one must fail now, not at the first drift.
     serve_alert_webhook(load_webhook_port())
     reader = GaugeReader()
@@ -271,7 +291,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
             connection,
             read_baseline,
             config,
-            lambda now: training_pipeline(model_name=options.model_name, now=now),
+            partial(retrain_and_roll_out, client, options.model_name, stop),
             sim_clock,
         )
         while not stop.is_set():

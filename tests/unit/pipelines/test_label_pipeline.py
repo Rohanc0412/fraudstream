@@ -28,7 +28,11 @@ def test_label_pipeline_exports_metrics_of_window_until_now(
     settings: Settings,
     prefect_server: None,  # noqa: ARG001 - requested for its server
 ) -> None:
-    joined = [(True, 0.9, "decline", 70.0), (True, 0.2, "approve", 5.0), (False, 0.1, "approve", 9)]
+    joined = [
+        (True, 0.9, "decline", 70.0, "4"),
+        (True, 0.2, "approve", 5.0, "3"),
+        (False, 0.1, "approve", 9.0, "3"),
+    ]
     answers = {
         COUNT_RELEASED: Mock(fetchone=lambda: (12,)),
         SELECT_JOINED: Mock(fetchall=lambda: joined),
@@ -54,6 +58,11 @@ def test_label_pipeline_exports_metrics_of_window_until_now(
     assert [LABEL_REGISTRY.get_sample_value(name) for name in names] == [1.0, 0.5, 70.0, 12.0]
     assert LABEL_REGISTRY.get_sample_value("fraud_in_window") == 2
     assert LABEL_REGISTRY.get_sample_value("capture_rate_baseline") == 0.95
+    by_version = [
+        LABEL_REGISTRY.get_sample_value("capture_rate_by_version", {"model_version": version})
+        for version in ("3", "4")
+    ]
+    assert by_version == [0.0, 1.0]
     assert load.call_args.args[1] == "watched"
     assert LABEL_REGISTRY.get_sample_value("live_measured_at_seconds") == NOW.timestamp()
 

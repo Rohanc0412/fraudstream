@@ -281,7 +281,7 @@ class ScoringConsumer:
         )
         DECISIONS_MADE.labels(decision.decision, decision.model_role, decision.model_version).inc()
         FRAUD_SCORE.labels(decision.model_role).observe(decision.score)
-        observe_decision_latency(sent_at)
+        observe_decision_latency(sent_at, decision.model_role)
         if controls.is_shadow_on and models.challenger is not None:
             self._score_in_shadow(event, models.challenger, made)
         # After the decision: a crash before this line leaves the state as it was for the retry.

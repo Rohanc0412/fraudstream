@@ -83,6 +83,17 @@ def read_rollout_controls(client: "Redis[str]") -> RolloutControls:
     return RolloutControls(canary_pct, is_shadow_on)
 
 
+def write_rollout_controls(client: "Redis[str]", controls: RolloutControls) -> None:
+    """Store the rollout controls in Redis, both at once.
+
+    Args:
+        client: Client from clients.redis.create_redis_client.
+        controls: Controls that the scorer reads within ``controls_refresh_events`` transactions.
+    """
+    shadow = next(text for text, is_on in SHADOW_STATES.items() if is_on is controls.is_shadow_on)
+    client.mset({CANARY_PCT_KEY: controls.canary_pct, SHADOW_KEY: shadow})
+
+
 class RolloutControlsCache:
     """Rollout controls that are read from Redis only once per batch of transactions."""
 

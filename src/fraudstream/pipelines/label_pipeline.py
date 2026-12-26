@@ -26,6 +26,8 @@ from fraudstream.exceptions import ModelRegistryError
 from fraudstream.logging_config import get_logger
 from fraudstream.monitoring.label_join import (
     LivePerformance,
+    VersionCapture,
+    compute_capture_by_version,
     compute_live_performance,
     count_released_labels,
     join_released_labels,
@@ -94,21 +96,22 @@ def load_capture_baseline(client: MlflowClient, model_name: str) -> float | None
 
 
 @task(name="measure", cache_policy=NO_CACHE)
-def measure(joined: pd.DataFrame) -> LivePerformance:
-    """Measure the decisions against their labels.
+def measure(joined: pd.DataFrame) -> tuple[LivePerformance, dict[str, VersionCapture]]:
+    """Measure the decisions against their labels, as a whole and per model version.
 
     Args:
         joined: Output of join_decisions.
 
     Returns:
-        The live metrics.
+        The live metrics, and the capture of each model version.
     """
-    return compute_live_performance(joined)
+    return compute_live_performance(joined), compute_capture_by_version(joined)
 
 
 @task(name="export", cache_policy=NO_CACHE)
 def export(
     performance: LivePerformance,
+    capture_by_version: dict[str, VersionCapture],
     capture_baseline: float | None,
     released_count: int,
     fraud_count: int,
@@ -118,6 +121,7 @@ def export(
 
     Args:
         performance: Metrics of the latest window.
+        capture_by_version: Capture of each model version in the same window.
         capture_baseline: Capture rate of the champion on holdout; None if unknown.
         released_count: Number of labels released so far.
         fraud_count: Number of frauds in the latest window.
@@ -127,6 +131,7 @@ def export(
         performance.live_pr_auc,
         performance.capture_rate,
         capture_baseline,
+        {version: capture.capture_rate for version, capture in capture_by_version.items()},
         performance.fraud_dollars_caught,
         released_count,
         fraud_count,
@@ -148,12 +153,12 @@ def label_pipeline(now: datetime, model_name: str | None = None) -> None:
     with create_postgres_connection(settings) as connection:
         released_count = release_labels(connection, now)
         joined = join_decisions(connection, now, window)
-    performance = measure(joined)
+    performance, capture_by_version = measure(joined)
     fraud_count = int(joined["is_fraud"].sum())
     capture_baseline = load_capture_baseline(
         select_server(settings), model_name or load_model_config().registered_model_name
     )
-    export(performance, capture_baseline, released_count, fraud_count, now)
+    export(performance, capture_by_version, capture_baseline, released_count, fraud_count, now)
 
     get_logger("label_pipeline").info(
         "measured live performance",
@@ -164,6 +169,9 @@ def label_pipeline(now: datetime, model_name: str | None = None) -> None:
             "fraud_in_window": fraud_count,
             "labels_without_decision": int(joined["decision"].isna().sum()),
             **performance._asdict(),
+            "capture_by_version": {
+                version: capture._asdict() for version, capture in capture_by_version.items()
+            },
             "capture_baseline": capture_baseline,
         },
     )

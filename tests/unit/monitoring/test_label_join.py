@@ -9,6 +9,8 @@ from fraudstream.exceptions import ConfigurationError, DataValidationError
 from fraudstream.monitoring.label_join import (
     JOINED_COLUMNS,
     LivePerformance,
+    VersionCapture,
+    compute_capture_by_version,
     compute_live_performance,
     load_live_performance_config,
 )
@@ -18,9 +20,10 @@ pytestmark = pytest.mark.unit
 type JoinedRow = tuple[bool, float | None, str | None, float | None]
 
 
-def make_joined(*rows: JoinedRow) -> pd.DataFrame:
-    """Labels with their decisions."""
-    return pd.DataFrame(rows, columns=JOINED_COLUMNS)
+def make_joined(*rows: JoinedRow, versions: tuple[str | None, ...] | None = None) -> pd.DataFrame:
+    """Labels with their decisions, all by version 1 unless versions are given."""
+    joined = pd.DataFrame(rows, columns=JOINED_COLUMNS[:-1])
+    return joined.assign(model_version=list(versions or ["1"] * len(rows)))
 
 
 def test_compute_live_performance_counts_reviewed_and_declined_fraud() -> None:
@@ -63,6 +66,28 @@ def test_compute_live_performance_without_any_decision_has_no_pr_auc() -> None:
     joined = make_joined((True, None, None, None), (False, None, None, None))
 
     assert compute_live_performance(joined) == LivePerformance(None, 0.0, 0.0)
+
+
+def test_compute_capture_by_version_keeps_new_champion_apart() -> None:
+    joined = make_joined(
+        (True, 0.1, "approve", 5.0),
+        (True, 0.2, "approve", 5.0),
+        (True, 0.9, "decline", 5.0),
+        (True, 0.9, "decline", 5.0),
+        (True, 0.4, "review", 5.0),
+        (False, 0.1, "approve", 5.0),
+        (True, None, None, None),
+        versions=("3", "3", "3", "4", "4", "5", None),
+    )
+
+    captures = compute_capture_by_version(joined)
+
+    assert captures == {"3": VersionCapture(1 / 3, 3), "4": VersionCapture(1.0, 2)}
+    assert compute_live_performance(joined).capture_rate == 0.5
+
+
+def test_compute_capture_by_version_without_labels_is_empty() -> None:
+    assert compute_capture_by_version(make_joined()) == {}
 
 
 def test_compute_live_performance_invalid_score_raises() -> None:

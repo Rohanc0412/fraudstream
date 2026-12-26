@@ -15,7 +15,9 @@ pipeline reads the feature table, registers a model version and makes it the cha
 the promotion gate. The drift pipeline compares each week of decisions with the champion's training
 data and shows the result to Prometheus. The label pipeline measures the decisions every simulated
 day with the labels that have arrived by then. The retrain trigger reads the results of both and
-starts the training pipeline on recent data when one is beyond its limit. Prometheus raises alerts
+starts the training pipeline on recent data when one is beyond its limit. If the new version passes
+the gate, the rollout pipeline gives it more and more of the traffic and then makes it champion.
+Prometheus raises alerts
 from the same results, which only inform. Baseline training logs a
 run to MLflow for comparison and registers nothing.
 
@@ -44,6 +46,12 @@ flowchart LR
     registry -->|baseline capture rate| trigger
     trigger -->|trigger row| postgres
     trigger -->|retrain| training[Training pipeline]
+    trigger -->|after a gate pass| rollout[Rollout pipeline]
+    rollout -->|canary_pct, shadow| redis
+    rollout -->|promotes challenger| registry
+    rollout -->|rollout events| postgres
+    postgres -->|decisions, shadow scores| rollout
+    prometheus -->|latency, errors| rollout
     postgres -->|recent labelled decisions| training
     drift -->|gauges| prometheus[Prometheus]
     labels -->|gauges| prometheus
@@ -74,7 +82,7 @@ flowchart LR
 | `save_drift_reference` | `train`, `holdout` scores | Artifact folder `drift_reference` for the [drift pipeline](#drift-pipeline) |
 | `choose_thresholds` | `val` | Decline and review thresholds |
 | `register` | | New version of `fraud-scorer` with its tags |
-| `gate_and_promote` | `holdout` | Moves `champion` to the new version if it passes the gate |
+| `gate_and_promote` | `holdout` | If the new version passes the gate, moves `champion` to it, or `challenger` in a retraining |
 
 The version tags are `decline_threshold`, `review_threshold`, `pr_auc`, `recall_at_1pct_fpr`,
 `false_decline_rate` and `capture_rate`. The last four are measured on `holdout`. `slices.json`
@@ -85,7 +93,8 @@ replaces the fixed splits. It takes the 12 months that end 30 days before the tr
 labels are not known yet. Of these, the last 14 days are `holdout` and the 14 days before them `val`.
 Rows from the first decision on come from the tables `decisions` and `labels`, so the model learns
 from what was really on the stream. Older rows come from the feature table. The lengths are under
-`retraining` in `config/model.yaml`.
+`retraining` in `config/model.yaml`. A version that passes the gate becomes `challenger`, and the
+[rollout pipeline](#rollout-pipeline) decides whether it becomes champion.
 
 The gate scores the champion and the new version on the same `holdout` rows. In a retraining, these
 are the latest 14 days with released labels, as they were on the stream. `make train` has no event
@@ -181,6 +190,11 @@ the transactions of days 30 to 60. Only labels with the source `chargeback` coun
 `load_capture_baseline` reads the champion's tag `capture_rate`, for the alert `CaptureDrop`. If MLflow
 does not answer or the tag is missing, the pipeline logs it and goes on without the baseline.
 
+`capture_rate_by_version` splits the capture rate by the model version that decided the fraud. For up
+to 60 days after a promotion, `capture_rate` still contains decisions of the old champion; the rate
+of the new version shows its effect from its first released fraud label on. The number of frauds
+behind each rate is in the log entry, because a rate of a few frauds says little.
+
 Fraud without a decision counts as missed. The number of labels without a decision is in the log
 entry `measured live performance`. The settings are under `live_performance` in
 `config/monitoring.yaml`, and the reasons in
@@ -210,6 +224,48 @@ has at least 50 frauds. After a trigger, no other one fires for 30 simulated day
 event time that the gauges carry, not the time at which they were read. The settings are in
 `config/monitoring.yaml`, and the reasons in
 [ADR-0046](decisions.md#adr-0046-retrain-on-the-first-of-three-signals).
+
+The trigger then runs the rollout pipeline if the new version has passed the gate. It checks no
+gauges until the rollout is over. That loses nothing: a rollout takes 12 simulated days and the
+cooldown 30.
+
+## Rollout pipeline
+
+The retrain trigger starts it after a gate pass; `make rollout` starts it by hand. It is one Prefect
+flow that writes the two rollout keys in Redis and, at the end, the alias `champion`. The scorer does
+the routing.
+
+```mermaid
+flowchart LR
+    shadow[shadow, 3 days] --> check1{healthy?} --> ten[10%, 3 days] --> check2{healthy?}
+    check2 --> fifty[50%, 3 days] --> check3{healthy?} --> all[100%, 3 days] --> promote[promote]
+    check1 -->|no| stop[all traffic to the champion]
+    check2 -->|no| stop
+    check3 -->|no| stop
+```
+
+Days are event time: the flow reads the time of the latest decision every 5 s. Shadow mode stays on
+until the end. The health check compares both models over the window of the step:
+
+| Problem | Meaning | Limit |
+| --- | --- | --- |
+| `too_few_decisions` | A model decided fewer than 200 transactions in the window or, in the shadow step, the challenger scored fewer | `health_check.min_decisions` |
+| `error_rate` | The challenger failed on more than 0.1% of the transactions | `health_check.max_error_rate` |
+| `p99_latency` | Its p99 from sending to decision is more than 1.5 times the champion's. Not checked in the shadow step, where it decides nothing | `health_check.max_p99_ratio` |
+| `decline_rate` | It declines more than 1 percentage point more than the champion | `promotion_gate.max_false_decline_rate` in `config/model.yaml`, as in the gate |
+
+The other limits and the lengths of the steps are in `config/rollout.yaml`. The champion's decline
+rate comes from `decisions`. The challenger's comes from `shadow_scores`, which has its decision on
+every transaction of the window, also at a canary share of 10%. Latency and errors come from the
+scorer's [metrics](#metrics) in Prometheus. A value that is needed but unknown is a problem too. At
+100% the champion decides nothing, so there is nothing to compare: the metrics are recorded and the
+rollout goes on.
+
+`promote` moves the alias first and waits for 60 s, until every scorer has loaded the new champion.
+Only then does it set `canary_pct` to 0. After a problem, an error or Ctrl+C, the flow sets
+`canary_pct` to 0 and shadow mode to `off`, and the champion stays. Every change is a row in
+[`rollout_events`](#rollout-events-table). The reasons are in
+[ADR-0049](decisions.md#adr-0049-rollout-in-event-time-with-a-health-check-between-steps).
 
 ## Alerts
 
@@ -244,7 +300,7 @@ every 15 s. Every metric of the scorer and the pipelines is defined in
 
 | Metric | Type | Meaning |
 | --- | --- | --- |
-| `event_to_decision_seconds` | Histogram, 5 ms to 30 s | Wall-clock time from the header `sent_at` until the decision is stored and published |
+| `event_to_decision_seconds` | Histogram by `model_role`, 5 ms to 30 s | Wall-clock time from the header `sent_at` until the decision is stored and published |
 | `fraud_score` | Histogram by `model_role` | Score behind each decision, without shadow scores |
 | `decisions_total` | Counter by `decision`, `model_role`, `model_version` | Decisions |
 | `scoring_errors_total` | Counter by `kind` | Errors that the scorer survived |
@@ -270,13 +326,14 @@ The label pipeline serves the values of the latest simulated day on port 8004:
 | --- | --- | --- |
 | `live_pr_auc` | Gauge | PR-AUC of the live scores; NaN without both fraud and legitimate transactions |
 | `capture_rate` | Gauge | Share of the fraud that was reviewed or declined, from 0 to 1; NaN without fraud |
+| `capture_rate_by_version` | Gauge by `model_version` | The same for the fraud that each version decided; missing for versions without any |
 | `capture_rate_baseline` | Gauge | Share of the `holdout` fraud that the champion catches; NaN if unknown |
 | `fraud_dollars_caught` | Gauge | Amount of the fraud that was reviewed or declined |
 | `labels_released` | Gauge | Chargebacks released since the first transaction |
 | `fraud_in_window` | Gauge | Number of frauds behind `capture_rate` |
 | `live_measured_at_seconds` | Gauge | Event time of these values, in Unix seconds |
 
-All seven are NaN until the first simulated day has passed.
+Until the first simulated day has passed, `capture_rate_by_version` is missing and the others are NaN.
 
 The kinds of error are `shadow_scoring` (the challenger failed in shadow mode), `challenger_load` (it
 could not be loaded) and `model_refresh` (the aliases or the champion could not be read). Any other
@@ -284,7 +341,8 @@ error stops the scorer, so it shows as a target that is down or missing and as g
 
 The Grafana dashboard Scoring shows latency (p99 and p50), consumer lag, decisions by type, the error
 rate, the decline rate by model role, a histogram of the scores, decisions by model version, the
-canary share, `drift_share`, `score_psi` and the live capture rate with its baseline. Its file is
+canary share, `drift_share`, `score_psi` and the live capture rate, as a whole and per model version,
+with its baseline. Its file is
 `observability/grafana/dashboards/fraudstream.json`. The lag is the end offset of each partition
 minus the offset that the group `fraudstream-scorer` has committed, both from Redpanda.
 
@@ -304,20 +362,22 @@ minus the offset that the group `fraudstream-scorer` has committed, both from Re
 | Evaluation | `src/fraudstream/training/evaluation.py` | Built; the baseline uses only `pr_auc` |
 | Threshold choice | `src/fraudstream/training/thresholds.py` | Built |
 | Promotion gate | `src/fraudstream/training/promotion_gate.py` | Built |
-| Model aliases | `src/fraudstream/registry/model_aliases.py` | Built; no stage sets `challenger` yet |
+| Model aliases | `src/fraudstream/registry/model_aliases.py` | Built |
 | Model loading | `src/fraudstream/registry/model_loader.py` | Built; also follows the aliases for the scorer |
 | Event models | `src/fraudstream/data/event_models.py` | Built |
 | Topics | `src/fraudstream/streaming/topics.py` | Built |
 | Transaction replayer | `src/fraudstream/streaming/transaction_replayer.py` | Built |
 | Drift injectors | `src/fraudstream/simulation/drift_injectors.py` | Built; used by the replayer with `--inject` |
 | Scoring consumer | `src/fraudstream/streaming/scoring_consumer.py` | Built |
-| Model routing | `src/fraudstream/serving/model_router.py` | Built; no stage writes the rollout keys yet |
+| Model routing | `src/fraudstream/serving/model_router.py` | Built |
 | Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer, the drift pipeline and the label pipeline |
 | Drift detection | `src/fraudstream/monitoring/drift_detector.py` | Built |
 | Drift pipeline | `src/fraudstream/pipelines/drift_pipeline.py` | Built; runs on the host |
 | Label join | `src/fraudstream/monitoring/label_join.py` | Built |
 | Label pipeline | `src/fraudstream/pipelines/label_pipeline.py` | Built; runs on the host |
 | Retrain trigger | `src/fraudstream/monitoring/retrain_trigger.py` | Built; runs on the host |
+| Rollout pipeline | `src/fraudstream/pipelines/rollout_pipeline.py` | Built; runs inside the retrain trigger |
+| Health check of a rollout | `src/fraudstream/monitoring/rollout_health.py` | Built |
 | Data of a retraining | `src/fraudstream/training/recent_training_data.py` | Built |
 | Event-time schedule | `src/fraudstream/pipelines/event_time_schedule.py` | Built; starts the runs of both pipelines |
 | Alert receiver | `src/fraudstream/monitoring/alert_webhook.py` | Built; runs inside the retrain trigger |
@@ -401,6 +461,7 @@ the consumer group `fraudstream-scorer`, so each partition, and with it each car
 | `decisions` | Postgres table, indexed by `ts` | One decision per transaction |
 | `shadow_scores` | Postgres table | What the challenger would have decided, one row per transaction in shadow mode |
 | `retrain_triggers` | Postgres table | One row each time the retrain trigger fired |
+| `rollout_events` | Postgres table | One row for each change and health check of a rollout |
 | `schema_migrations` | Postgres table | Names of the migrations that have run |
 | `fraud-scorer` | MLflow registered model | One version per training pipeline run |
 | `champion`, `challenger` | MLflow aliases | Live model and rollout candidate |
@@ -456,6 +517,18 @@ Nothing acts on these rows. Join them with `decisions` on `trans_num` to compare
 | `drift_share`, `score_psi`, `capture_rate` | Values at that time; null if unknown |
 | `capture_baseline` | `capture_rate` of the champion on `holdout` |
 | `model_version` | Champion at that time |
+
+## Rollout events table
+
+| Column | Meaning |
+| --- | --- |
+| `id` | Primary key; the order of the rows |
+| `time` | Event time that the scorer had reached |
+| `model_version` | Version that is rolled out |
+| `step` | `shadow`, `canary`, `promote` or `stop` |
+| `pct` | `canary_pct` after the change |
+| `metrics` | Metrics of the step and the list `problems`, as JSONB; null for a change without a check |
+| `result` | `started`; `passed`, `failed` or, at 100%, `completed` for the end of a step; `promoted` or `stopped` for the end of the rollout |
 
 ## Labels table
 
