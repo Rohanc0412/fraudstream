@@ -34,7 +34,9 @@ from fraudstream.monitoring.metrics import (
     DRIFT_PORT,
     LABEL_PORT,
     MONITORING_CONFIG_PATH,
+    TRIGGER_PORT,
     fetch_pipeline_gauges,
+    serve_rollout_metrics,
 )
 from fraudstream.pipelines.rollout_pipeline import rollout_pipeline
 from fraudstream.pipelines.training_pipeline import training_pipeline
@@ -285,6 +287,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     read_baseline = partial(load_baseline, client, options.model_name)
     read_baseline()  # A champion without one must fail now, not at the first drift.
     serve_alert_webhook(load_webhook_port())
+    serve_rollout_metrics(TRIGGER_PORT)
     reader = GaugeReader()
     with create_postgres_connection(settings) as connection:
         trigger = RetrainTrigger(

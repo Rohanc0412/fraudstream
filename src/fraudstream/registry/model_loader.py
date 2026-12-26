@@ -25,6 +25,8 @@ DECLINE_THRESHOLD_TAG = "decline_threshold"
 REVIEW_THRESHOLD_TAG = "review_threshold"
 # Share of the holdout fraud that the version catches, for comparison with the live capture rate.
 CAPTURE_RATE_TAG = "capture_rate"
+# Marks a version that never passed the promotion gate; only a demo may roll it out.
+GATE_BYPASSED_TAG = "gate_bypassed"
 
 
 class LoadedModel(NamedTuple):

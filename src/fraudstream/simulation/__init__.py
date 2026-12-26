@@ -1,1 +1,1 @@
-"""Drift injectors that alter the replayed stream for demos and tests."""
+"""Drift in the replayed stream and bad model versions, for demos and tests."""

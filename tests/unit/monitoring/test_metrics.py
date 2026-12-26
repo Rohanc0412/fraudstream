@@ -9,11 +9,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import yaml
 from prometheus_client import REGISTRY
 
 from fraudstream.monitoring import metrics
-from fraudstream.monitoring.metrics import observe_decision_latency, read_wall_clock_ns
+from fraudstream.monitoring.metrics import (
+    MONITORING_CONFIG_PATH,
+    observe_decision_latency,
+    read_wall_clock_ns,
+)
 
+PROMETHEUS_CONFIG = Path("observability/prometheus/prometheus.yml")
 NOW = datetime.fromtimestamp(1_500_000_000, UTC)
 METRIC_NAMES = {
     "event_to_decision_seconds",
@@ -224,3 +230,45 @@ def test_scoring_errors_start_at_zero_for_every_kind() -> None:
     }
 
     assert kinds == {"shadow_scoring", "challenger_load", "model_refresh"}
+
+
+@pytest.mark.unit
+def test_serve_rollout_metrics_shows_every_reason_before_the_first_rollback(tmp_path: Path) -> None:
+    metrics.ROLLBACKS.clear()
+    for reason in metrics.ROLLBACK_REASONS:
+        metrics.ROLLBACKS.labels(reason)
+
+    body = fetch_from_free_port(
+        lambda path: metrics.serve_rollout_metrics(metrics.ROLLOUT_PORT, path),
+        metrics.ROLLOUT_PORT,
+        tmp_path,
+    )
+
+    assert [line for line in body.splitlines() if line.startswith("rollbacks_total")] == [
+        f'rollbacks_total{{reason="{reason}"}} 0.0' for reason in metrics.ROLLBACK_REASONS
+    ]
+
+
+@pytest.mark.unit
+def test_pipeline_ports_are_the_ones_prometheus_scrapes() -> None:
+    ports = yaml.safe_load(MONITORING_CONFIG_PATH.read_text(encoding="utf-8"))["metrics"]
+    scraped = PROMETHEUS_CONFIG.read_text(encoding="utf-8")
+
+    names = (metrics.DRIFT_PORT, metrics.LABEL_PORT, metrics.TRIGGER_PORT, metrics.ROLLOUT_PORT)
+    assert all(f"host.docker.internal:{ports[name]}" in scraped for name in names)
+    scrape_seconds = yaml.safe_load(scraped)["global"]["scrape_interval"].removesuffix("s")
+    assert ports["last_scrape_seconds"] > int(scrape_seconds)
+
+
+@pytest.mark.unit
+def test_wait_for_last_scrape_sleeps_as_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "monitoring.yaml"
+    path.write_text("metrics: { last_scrape_seconds: 7 }", encoding="utf-8")
+    slept: list[float] = []
+    monkeypatch.setattr(metrics.time, "sleep", slept.append)
+
+    metrics.wait_for_last_scrape(path)
+
+    assert slept == [7]

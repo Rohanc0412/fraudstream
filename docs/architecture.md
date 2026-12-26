@@ -52,6 +52,7 @@ flowchart LR
     rollout -->|rollout events| postgres
     postgres -->|decisions, shadow scores| rollout
     prometheus -->|latency, errors| rollout
+    rollout -->|number of rollbacks| prometheus
     postgres -->|recent labelled decisions| training
     drift -->|gauges| prometheus[Prometheus]
     labels -->|gauges| prometheus
@@ -239,7 +240,7 @@ the routing.
 flowchart LR
     shadow[shadow, 3 days] --> check1{healthy?} --> ten[10%, 3 days] --> check2{healthy?}
     check2 --> fifty[50%, 3 days] --> check3{healthy?} --> all[100%, 3 days] --> promote[promote]
-    check1 -->|no| stop[all traffic to the champion]
+    check1 -->|no| stop[roll back: all traffic to the champion]
     check2 -->|no| stop
     check3 -->|no| stop
 ```
@@ -262,10 +263,33 @@ scorer's [metrics](#metrics) in Prometheus. A value that is needed but unknown i
 rollout goes on.
 
 `promote` moves the alias first and waits for 60 s, until every scorer has loaded the new champion.
-Only then does it set `canary_pct` to 0. After a problem, an error or Ctrl+C, the flow sets
-`canary_pct` to 0 and shadow mode to `off`, and the champion stays. Every change is a row in
+Only then does it set `canary_pct` to 0. Every change is a row in
 [`rollout_events`](#rollout-events-table). The reasons are in
 [ADR-0049](decisions.md#adr-0049-rollout-in-event-time-with-a-health-check-between-steps).
+
+### Rollback
+
+Every other end of a rollout takes the same path: `canary_pct` goes to 0, shadow mode to `off`,
+and both aliases stay as they are. The scorer follows within 100 transactions. The last row in
+`rollout_events` then has the result `rolled_back` and a reason, and `rollbacks_total{reason}`
+goes up by 1:
+
+| Reason | Cause |
+| --- | --- |
+| `too_few_decisions`, `error_rate`, `p99_latency`, `decline_rate` | The health check failed. With several problems, the first in this order; the row `failed` before it lists all |
+| `scorer_stalled` | In a canary step, event time stood still for 120 s of real time (`steps.stall_timeout_seconds`), for example because the challenger crashes the scorer |
+| `pipeline_error` | The rollout itself failed, for example because Prometheus did not answer |
+| `gate_bypassed` | A demo version passed every check. It is never promoted |
+
+Ctrl+C and a stopped trigger take the same path with the result `stopped`. That is no rollback, so it
+has no reason and is not counted.
+
+`make force-bad-challenger` shows a rollback. It registers a copy of the champion whose odds of fraud
+are 100 times too high, with the tag `decline_threshold` 0.05, and gives it the alias `challenger`
+without the promotion gate. Only `config/demo.yaml` can allow that. This rollout starts at 10%,
+because the shadow step would already stop such a model. The version has the tag `gate_bypassed`, and
+no other rollout accepts it. The reasons are in
+[ADR-0050](decisions.md#adr-0050-one-path-for-every-rollback-with-a-timeout-in-real-time).
 
 ## Alerts
 
@@ -294,8 +318,8 @@ states. The request format is on the [API](api.md#scoring-endpoints) page.
 
 ## Metrics
 
-Prometheus scrapes Redpanda, the drift and label pipelines and every scorer container, found by DNS,
-every 15 s. Every metric of the scorer and the pipelines is defined in
+Prometheus scrapes Redpanda, the drift, label and rollout pipelines and every scorer container, found
+by DNS, every 15 s. Every metric of the scorer and the pipelines is defined in
 `src/fraudstream/monitoring/metrics.py`.
 
 | Metric | Type | Meaning |
@@ -335,6 +359,13 @@ The label pipeline serves the values of the latest simulated day on port 8004:
 
 Until the first simulated day has passed, `capture_rate_by_version` is missing and the others are NaN.
 
+The retrain trigger serves the metric of its rollouts on port 8006, and a rollout started by hand on
+port 8007. Such a process exits 20 s after a rollback, so that Prometheus has read it:
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `rollbacks_total` | Counter by `reason` | Rollouts that were rolled back since the process started; the reasons are under [Rollback](#rollback) |
+
 The kinds of error are `shadow_scoring` (the challenger failed in shadow mode), `challenger_load` (it
 could not be loaded) and `model_refresh` (the aliases or the champion could not be read). Any other
 error stops the scorer, so it shows as a target that is down or missing and as growing lag.
@@ -370,13 +401,15 @@ minus the offset that the group `fraudstream-scorer` has committed, both from Re
 | Drift injectors | `src/fraudstream/simulation/drift_injectors.py` | Built; used by the replayer with `--inject` |
 | Scoring consumer | `src/fraudstream/streaming/scoring_consumer.py` | Built |
 | Model routing | `src/fraudstream/serving/model_router.py` | Built |
-| Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer, the drift pipeline and the label pipeline |
+| Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer and the drift, label and rollout pipelines |
 | Drift detection | `src/fraudstream/monitoring/drift_detector.py` | Built |
 | Drift pipeline | `src/fraudstream/pipelines/drift_pipeline.py` | Built; runs on the host |
 | Label join | `src/fraudstream/monitoring/label_join.py` | Built |
 | Label pipeline | `src/fraudstream/pipelines/label_pipeline.py` | Built; runs on the host |
 | Retrain trigger | `src/fraudstream/monitoring/retrain_trigger.py` | Built; runs on the host |
 | Rollout pipeline | `src/fraudstream/pipelines/rollout_pipeline.py` | Built; runs inside the retrain trigger |
+| Traffic changes and history of a rollout | `src/fraudstream/pipelines/rollout_events.py` | Built |
+| Bad challenger for demos | `src/fraudstream/simulation/bad_challenger.py` | Built; runs on the host |
 | Health check of a rollout | `src/fraudstream/monitoring/rollout_health.py` | Built |
 | Data of a retraining | `src/fraudstream/training/recent_training_data.py` | Built |
 | Event-time schedule | `src/fraudstream/pipelines/event_time_schedule.py` | Built; starts the runs of both pipelines |
@@ -411,7 +444,7 @@ only.
 | Prefect | Pipeline scheduling and run history | `prefect:4200` | `prefect-data` |
 | Scorer | Scoring consumer, metrics on port 8000 | `scorer:8000` | None |
 | API | `POST /score` | `api:8000` | None |
-| Prometheus | Scrapes itself, Redpanda, the scorer and, on the host, the drift and label pipelines | `prometheus:9090` | `prometheus-data` |
+| Prometheus | Scrapes itself, Redpanda, the scorer and, on the host, the drift, label and rollout pipelines | `prometheus:9090` | `prometheus-data` |
 | Alertmanager | Sends alerts to the retrain trigger on the host | `alertmanager:9093` | `alertmanager-data` |
 | Grafana | Dashboards from Git, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
 
@@ -528,7 +561,8 @@ Nothing acts on these rows. Join them with `decisions` on `trans_num` to compare
 | `step` | `shadow`, `canary`, `promote` or `stop` |
 | `pct` | `canary_pct` after the change |
 | `metrics` | Metrics of the step and the list `problems`, as JSONB; null for a change without a check |
-| `result` | `started`; `passed`, `failed` or, at 100%, `completed` for the end of a step; `promoted` or `stopped` for the end of the rollout |
+| `result` | `started`; `passed`, `failed` or, at 100%, `completed` for the end of a step; `promoted`, `rolled_back` or `stopped` for the end of the rollout |
+| `reason` | Why it was [rolled back](#rollback); null for every other result |
 
 ## Labels table
 

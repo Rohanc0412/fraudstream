@@ -1,0 +1,8 @@
+# Settings for demos only. No other file in config/ may hold them.
+# Bad model version that `make force-bad-challenger` registers and rolls out, to show a rollback.
+forced_challenger:
+  bypass_gate: true # Roll the version out without the promotion gate; must be true to use the command
+  decline_threshold: 0.05 # Its tag decline_threshold
+  # Factor on the champion's odds of fraud, as from training with class weights. Without it, the
+  # version would decline hardly more than the champion, whose own threshold is close to 0.05.
+  odds_factor: 100

@@ -106,10 +106,14 @@ Purpose: map each concept to the file and function that implements it.
 | Capture rate to compare with, as a gauge | `pipelines/label_pipeline.py` | `load_capture_baseline` | Champion's tag; unknown if MLflow is away |
 | Capture rate per model version | `monitoring/label_join.py` | `compute_capture_by_version` | Groups the fraud by the version that decided it |
 | Rollout | `pipelines/rollout_pipeline.py` | `rollout_pipeline` | Shadow, 10%, 50%, 100%, then the alias |
-| End of a step in event time | `pipelines/rollout_pipeline.py` | `wait_for_event_time` | `SimClock` advanced to the latest decision |
+| End of a step in event time | `pipelines/rollout_pipeline.py` | `wait_for_event_time` | `SimClock` advanced to the latest decision; gives up a canary that stands still |
+| Rollback | `pipelines/rollout_events.py` | `end_without_promotion` | Rollout keys first, then the counter, then the row with the reason |
+| Rollback metrics | `monitoring/metrics.py` | `serve_rollout_metrics` | Counter by reason, every reason at 0 from the start |
+| Bad challenger for a demo | `simulation/bad_challenger.py` | `register_bad_challenger` | Champion with inflated odds and a tag that bars it from real rollouts |
 | Health check of a step | `monitoring/rollout_health.py` | `measure_step`, `find_problems` | Postgres and Prometheus against limits; unknown counts as a problem |
 | Rollout after a gate pass | `monitoring/retrain_trigger.py` | `retrain_and_roll_out` | Only if the new version is `challenger` |
 | Rollout of a real scorer | `tests/integration/test_rollout_pipeline.py` | `test_rollout_*` | Share of the challenger in every step |
+| Rollback on a real scorer | `tests/integration/test_rollout_pipeline.py` | `test_*_rolled_back_*` | Bad model at 10%, and a model that crashes the scorer |
 | Baseline capture rate | `training/thresholds.py` | `capture_rate` | Fraud at or above the review threshold, a tag of the version |
 | Data of a retraining | `training/recent_training_data.py` | `collect_labelled_rows` | Decisions joined to released labels, older rows from the feature table |
 | Splits of a retraining | `data/time_split.py` | `split_recent` | Latest months, counted back from the last released label |

@@ -530,3 +530,29 @@ luck of the draw. The p99 is above that of the [load test](#load-test) because o
 In an earlier run without a pause between the steps, transactions were sent as fast as possible. The
 shadow step then ended when only 84 of its 1,000 transactions had been scored, because the scorer had
 reached the end on one partition first. The check stopped that rollout with `too_few_decisions`.
+
+## Rollback
+
+Measured on 2026-12-26 on the same machine, on Windows. Single run of `make verify-t28-stack`: one
+scorer container with small test models and 100 transactions per second from the test fixture.
+
+| Measurement | Bad challenger | Challenger that crashes the scorer |
+| --- | --- | --- |
+| Rollout stopped at | 10% | 10% |
+| Reason | `decline_rate` | `scorer_stalled` |
+| From the failed check to the row `rolled_back` | 9 ms | No check |
+| From the start of the step to the rollback | Not measured | 11.2 s, with a timeout of 10 s instead of 120 s |
+| Champion afterwards | Unchanged | Unchanged |
+
+In the 10% step, the bad challenger decided 243 of 2,500 transactions. It would have declined all
+2,500, the champion declined 0.53% of its own. Their p99 was the same, 2.47 s. After the crash, the
+restarted scorer decided every waiting transaction with the champion.
+
+The test champion is weak, so its bad copy declines everything. The effect on the real champion was
+computed from the scores of its 85,848 decisions of July 2020, without a rollout:
+
+| Model | Decline rate | Above the champion |
+| --- | --- | --- |
+| Champion, threshold 0.07 | 0.51% | |
+| Its copy with the threshold 0.05 only | 0.55% | 0.04 points, which passes the check |
+| Its copy with 100 times the odds and the threshold 0.05 | 3.78% | 3.27 points; the limit is 1 |

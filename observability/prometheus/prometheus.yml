@@ -38,3 +38,9 @@ scrape_configs:
   - job_name: labels
     static_configs:
       - targets: [host.docker.internal:8004]
+
+  # The same for `make retrain-trigger` and trigger_port, and for a rollout started by hand (`make
+  # rollout`, `make force-bad-challenger`) and rollout_port.
+  - job_name: rollout
+    static_configs:
+      - targets: [host.docker.internal:8006, host.docker.internal:8007]
