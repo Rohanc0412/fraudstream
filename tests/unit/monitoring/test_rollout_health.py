@@ -126,6 +126,16 @@ def test_find_problems_large_latencies_are_limited_by_ratio(
     assert find_problems(metrics, LIMITS, canary_pct=10) == problems
 
 
+@pytest.mark.parametrize(("increase", "problems"), [(0.0035, []), (0.0327, ["decline_rate"])])
+def test_find_problems_retraining_passes_and_forced_bad_challenger_fails(
+    increase: float, problems: list[str]
+) -> None:
+    # Measured increases: a model retrained after tactic_shift, and make force-bad-challenger.
+    metrics = HEALTHY._replace(challenger_decline_rate=0.004 + increase)
+
+    assert find_problems(metrics, LIMITS, canary_pct=10) == problems
+
+
 def test_find_problems_fewer_declines_than_champion_pass() -> None:
     metrics = HEALTHY._replace(champion_decline_rate=0.5, challenger_decline_rate=0.0)
 
@@ -143,7 +153,7 @@ def test_find_problems_shadow_step_needs_scores_but_no_decisions_or_latency() ->
 def test_load_health_limits_decline_limit_is_the_one_of_the_gate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    gate_config = load_gate_config()._replace(max_false_decline_rate=0.123)
+    gate_config = load_gate_config()._replace(max_false_decline_increase=0.123)
     monkeypatch.setattr(rollout_health, "load_gate_config", lambda: gate_config)
 
     assert load_health_limits().max_decline_increase == 0.123

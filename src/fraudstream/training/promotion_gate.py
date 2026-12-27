@@ -9,6 +9,8 @@ threshold, which upholds the rule that a threshold belongs to its model version.
 from pathlib import Path
 from typing import NamedTuple
 
+import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import yaml
 
@@ -30,12 +32,13 @@ class GateConfig(NamedTuple):
     Attributes:
         min_pr_auc_gain: How much higher the challenger's PR-AUC must be.
         max_slice_drop: How far the PR-AUC of any slice may fall.
-        max_false_decline_rate: Largest share of legitimate transactions the challenger may decline.
+        max_false_decline_increase: How far the challenger's false decline rate may be above the
+            champion's, as a share of the legitimate transactions.
     """
 
     min_pr_auc_gain: float
     max_slice_drop: float
-    max_false_decline_rate: float
+    max_false_decline_increase: float
 
 
 class GateMetrics(NamedTuple):
@@ -45,7 +48,7 @@ class GateMetrics(NamedTuple):
         pr_auc: PR-AUC over all rows; None without both fraud and legitimate transactions.
         cost: Dollars of missed fraud and false declines at the model's own threshold.
         false_decline_rate: Share of legitimate rows declined at the model's own threshold.
-        slices: Metrics of each category and part of the day.
+        slices: Metrics of each group of rows, such as a category or a part of the day.
     """
 
     pr_auc: float | None
@@ -64,36 +67,60 @@ def load_gate_config(path: Path = MODEL_CONFIG_PATH) -> GateConfig:
         The limits.
 
     Raises:
-        ConfigurationError: If a limit is negative, or max_false_decline_rate is 1 or more, which no
-            model can exceed.
+        ConfigurationError: If a limit is negative, or max_false_decline_increase is 1 or more,
+            which no model can exceed.
     """
     config = GateConfig(**yaml.safe_load(path.read_text(encoding="utf-8"))["promotion_gate"])
-    if min(config) < 0 or config.max_false_decline_rate >= 1:
+    if min(config) < 0 or config.max_false_decline_increase >= 1:
         raise ConfigurationError(
-            f"{path} needs promotion_gate limits of at least 0 and a max_false_decline_rate below 1"
+            f"{path} needs promotion_gate limits of at least 0 and a max_false_decline_increase"
+            " below 1"
         )
     return config
 
 
-def measure(model: LoadedModel, holdout: pd.DataFrame, fp_cost: float) -> GateMetrics:
+def summarize(
+    labels: npt.NDArray[np.int64],
+    amounts: npt.ArrayLike,
+    scores: npt.NDArray[np.float64],
+    decline_threshold: float,
+    slices: dict[str, Metrics],
+) -> GateMetrics:
+    """Compute what the gate compares from the scores of one model, whatever data they come from.
+
+    Args:
+        labels: Labels from validate_scores.
+        amounts: Dollars lost if a fraud is missed, in row order.
+        scores: Scores from validate_scores, in row order.
+        decline_threshold: The model's own threshold.
+        slices: Metrics of each group of rows that may not get much worse.
+
+    Returns:
+        The metrics of the model.
+    """
+    fp_cost = load_threshold_config().fp_cost
+    return GateMetrics(
+        pr_auc=compute_metrics(labels, scores).pr_auc,
+        cost=total_cost(labels, amounts, scores, decline_threshold, fp_cost),
+        false_decline_rate=false_decline_rate(labels, scores, decline_threshold),
+        slices=slices,
+    )
+
+
+def measure(model: LoadedModel, holdout: pd.DataFrame) -> GateMetrics:
     """Score the holdout with one model and compute what the gate compares.
 
     Args:
         model: Model version with its threshold.
         holdout: Feature table rows that neither model was trained on.
-        fp_cost: Cost in dollars of declining one legitimate transaction.
 
     Returns:
         The metrics of the model.
     """
     labels, scores = validate_scores(holdout["is_fraud"], score(model.booster, holdout))
     groups = compute_slice_metrics(holdout, labels, scores)
-    return GateMetrics(
-        pr_auc=compute_metrics(labels, scores).pr_auc,
-        cost=total_cost(labels, holdout["amt"], scores, model.decline_threshold, fp_cost),
-        false_decline_rate=false_decline_rate(labels, scores, model.decline_threshold),
-        slices={name: metrics for group in groups.values() for name, metrics in group.items()},
-    )
+    slices = {name: metrics for group in groups.values() for name, metrics in group.items()}
+    return summarize(labels, holdout["amt"], scores, model.decline_threshold, slices)
 
 
 def gate(
@@ -107,19 +134,32 @@ def gate(
         holdout: Latest labelled rows of the feature table, which neither model was trained on.
 
     Returns:
-        Whether the challenger passed, and every reason against it: ``pr_auc`` if it does not beat
-        the champion by the margin, ``slice:<name>`` for each category or part of the day that got
-        too much worse, ``cost`` if missed fraud and false declines do not cost less than with the
-        champion, and ``fdr_ceiling`` if it declines too many legitimate transactions, whatever the
-        champion does. Slices without both fraud and legitimate transactions cannot be compared and
-        are left out.
+        The result of compare.
 
     Raises:
         DataValidationError: If holdout lacks fraud or legitimate transactions.
     """
+    return compare(measure(champion, holdout), measure(challenger, holdout))
+
+
+def compare(old: GateMetrics, new: GateMetrics) -> tuple[bool, list[str]]:
+    """Apply the limits of the gate to two models that scored the same rows.
+
+    Args:
+        old: Metrics of the champion.
+        new: Metrics of the challenger, with the same slices.
+
+    Returns:
+        Whether the challenger passed, and every reason against it: ``pr_auc`` if it does not beat
+        the champion by the margin, ``slice:<name>`` for each slice that got too much worse,
+        ``cost`` if missed fraud and false declines do not cost less than with the champion, and
+        ``fdr_increase`` if its false decline rate is too far above the champion's.
+        Slices without both fraud and legitimate transactions cannot be compared and are left out.
+
+    Raises:
+        DataValidationError: If the rows lack fraud or legitimate transactions.
+    """
     config = load_gate_config()
-    fp_cost = load_threshold_config().fp_cost
-    old, new = (measure(model, holdout, fp_cost) for model in (champion, challenger))
     if old.pr_auc is None or new.pr_auc is None:
         raise DataValidationError("the gate needs fraud and legitimate transactions in holdout")
 
@@ -134,6 +174,6 @@ def gate(
             reasons.append(f"slice:{name}")
     if new.cost >= old.cost:
         reasons.append("cost")
-    if new.false_decline_rate > config.max_false_decline_rate:
-        reasons.append("fdr_ceiling")
+    if new.false_decline_rate - old.false_decline_rate > config.max_false_decline_increase:
+        reasons.append("fdr_increase")
     return not reasons, reasons

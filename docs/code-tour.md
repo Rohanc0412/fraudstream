@@ -72,6 +72,7 @@ Purpose: map each concept to the file and function that implements it.
 | Early stopping | `training/hyperparameter_tuning.py` | `fit_with_early_stopping` | Stops on PR-AUC of `val` |
 | Model registration | `pipelines/training_pipeline.py` | `register` | Version and tags in one call |
 | Promotion gate | `training/promotion_gate.py` | `gate` | Both models on the same latest labelled rows; dollars, not only ranking |
+| Gate on any dataset | `training/promotion_gate.py` | `summarize`, `compare` | Work on labels, dollars and scores, not on columns |
 | Promotion after a pass | `pipelines/training_pipeline.py` | `gate_and_promote` | Logs reasons as run tags; a retraining gets the alias `challenger` |
 | Champion and challenger | `registry/model_aliases.py` | `ModelAliases` | Moves MLflow aliases |
 | First champion | `registry/model_aliases.py` | `ModelAliases.bootstrap` | Lowest version number |
@@ -87,6 +88,8 @@ Purpose: map each concept to the file and function that implements it.
 | Offline MLflow store | `clients/mlflow.py` | `select_offline_experiment` | SQLite file, no server |
 | Drift scores | `monitoring/drift_detector.py` | `detect_drift` | Evidently's `DataDriftPreset` with fixed methods |
 | Drift of the fraud scores | `monitoring/drift_detector.py` | `compute_score_psi` | Evidently's PSI on log-odds |
+| Drift benchmark on BAF | `monitoring/baf_benchmark.py` | `run_benchmark` | Fixed champion against a retraining per month |
+| Threshold without a later month | `monitoring/baf_benchmark.py` | `train_on_months` | Chosen on the last training month, then trained again on all |
 | Drift reference | `pipelines/training_pipeline.py` | `save_drift_reference` | Training sample and holdout scores, saved with each version |
 | Runs in event time | `pipelines/event_time_schedule.py` | `EventTimeSchedule.run_due` | One run per 7 days (drift) or 1 day (labels) of `SimClock` |
 | Following the scorer's event time | `pipelines/event_time_schedule.py` | `follow_decisions` | Advances the clock to the latest decision |
@@ -121,6 +124,7 @@ Purpose: map each concept to the file and function that implements it.
 | Evidently smoke test | `tests/unit/monitoring/test_init.py` | `test_data_drift_preset_*` | Drift report on the fixture |
 | Dataset download | `Makefile` | `data` | Kaggle CLI; folder renamed when complete |
 | Test data | `tests/fixtures/generate_sparkov_fixture.py` | `write_fixture` | Seeded, same bytes |
+| Synthetic BAF test data | `tests/fixtures/generate_baf_fixture.py` | `write_fixture` | Seeded, same bytes; four columns drift |
 | Local service stack | `docker-compose.yml` | `services` | Health-gated start, named volumes |
 | Deployment to kind | `scripts/kind_up.py` | `main` | Services, Jobs, champion, then the scorer |
 | Secrets from `.env` | `scripts/kind_up.py` | `build_secrets` | Sent to kubectl on standard input |

@@ -10,7 +10,7 @@ steps:
   # be longer than a restart of the scorer.
   stall_timeout_seconds: 120
 # Limits for going from one step to the next. How much more the challenger may decline than the
-# champion is promotion_gate.max_false_decline_rate in config/model.yaml, as in the gate.
+# champion is promotion_gate.max_false_decline_increase in config/model.yaml, as in the gate.
 health_check:
   max_p99_ratio: 1.5 # p99 latency of the challenger's decisions divided by that of the champion's
   # Seconds by which the challenger's p99 must also be above the champion's to fail; 0 leaves only the

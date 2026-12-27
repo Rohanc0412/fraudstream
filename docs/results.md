@@ -486,7 +486,7 @@ with the latest released labels, 2020-08-21 to 2020-09-03: 38,718 transactions, 
 | Total cost | $25,759 | $7,935 | Lower |
 | Missed fraud | $25,129 | $5,265 | Part of the cost |
 | False declines, $15 each | 42 | 178 | Part of the cost |
-| False decline rate | 0.11% | 0.46% | At most 1% |
+| False decline rate | 0.11% | 0.46% | At most 1%, the rule at that time |
 | Capture rate | 0.063 | 0.756 | Not checked |
 
 No slice fell by more than 0.03. The decline threshold of the retrained model is 0.01, the lowest
@@ -494,6 +494,22 @@ one that is tried.
 
 The result holds on the 26,496 later transactions of the table above, which are unseen by both
 models: the cost falls from $21,819 to $6,623, with a false decline rate of 0.53% instead of 0.14%.
+
+### Gate with `fdr_increase` after `tactic_shift`
+
+Measured on 2026-12-26 on the same machine, on Windows, after the limit on false declines had become
+relative to the champion (ADR-0047). The rows of the replay were computed without the stream, from
+the injector and the feature code. Training at 2020-10-04 with 10 trials gave the same model metrics
+as the table above. The bad challenger is the one of `make force-bad-challenger`.
+
+| 2020-08-21 to 2020-09-03 | Champion | Retrained | Bad challenger | Rule |
+| --- | --- | --- | --- | --- |
+| PR-AUC | 0.060 | 0.603 | 0.060 | At least 0.005 higher |
+| Total cost | $25,759 | $7,935 | $27,843 | Lower |
+| False declines | 42 | 178 | 947 | Part of the cost |
+| False decline rate | 0.11% | 0.46% | 2.46% | |
+| Above the champion | | 0.35 points | 2.35 points | At most 1 point |
+| Gate | | **Passed** | **Rejected**: `pr_auc`, `cost`, `fdr_increase` | |
 
 ## Alerts
 
@@ -568,3 +584,33 @@ computed from the scores of its 85,848 decisions of July 2020, without a rollout
 | Champion, threshold 0.07 | 0.51% | |
 | Its copy with the threshold 0.05 only | 0.55% | 0.04 points, which passes the check |
 | Its copy with 100 times the odds and the threshold 0.05 | 3.78% | 3.27 points; the limit is 1 |
+
+## BAF drift benchmark
+
+<!-- baf-benchmark:start -->
+
+Measured on 2026-12-26 with `Base.csv`, 1,000,000 rows,
+on Windows 11, AMD64, 32 threads.
+
+| month | drift_flag | champion_pr_auc | retrained_pr_auc | gate |
+| --- | --- | --- | --- | --- |
+| 3 | yes | 0.1503 | 0.1503 | rejected: pr_auc, cost |
+| 4 | yes | 0.1616 | 0.1683 | passed |
+| 5 | yes | 0.1731 | 0.1741 | rejected: pr_auc |
+| 6 | yes | 0.1651 | 0.1687 | rejected: pr_auc, cost, fdr_increase |
+| 7 | yes | 0.2028 | 0.2054 | rejected: pr_auc, fdr_increase |
+
+<!-- baf-benchmark:end -->
+
+The false decline rates behind the reasons, from the log of the same run:
+
+| Month | Champion | Retrained | Difference in points | Cost, champion | Cost, retrained |
+| --- | --- | --- | --- | --- | --- |
+| 3 | 12.42% | 12.42% | 0.00 | $504,930 | $504,930 |
+| 4 | 13.43% | 9.95% | -3.48 | $460,380 | $457,060 |
+| 5 | 9.43% | 6.86% | -2.57 | $424,435 | $420,830 |
+| 6 | 11.16% | 19.61% | +8.45 | $438,450 | $450,250 |
+| 7 | 8.78% | 11.39% | +2.61 | $386,250 | $368,020 |
+
+With the earlier ceiling of 1% on the rate itself, every month was rejected with `fdr_ceiling`,
+month 4 for that reason only.

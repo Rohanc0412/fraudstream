@@ -14,12 +14,12 @@ KAGGLE := uv run kaggle
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
 	lint-workflows lint-dockerfiles scan-secrets audit-packages \
-	train train-smoke train-fixture topics migrate scorer api drift labels retrain-trigger rollout force-bad-challenger load-test load-test-api fixture-table kind-up kind-down \
+	train train-smoke train-fixture baf-benchmark topics migrate scorer api drift labels retrain-trigger rollout force-bad-challenger load-test load-test-api fixture-table kind-up kind-down \
 	verify verify-stack verify-compose verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
 	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26 verify-t27 \
-	verify-t28 verify-t28-stack
+	verify-t28 verify-t28-stack verify-t29
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -172,7 +172,11 @@ train-smoke train-fixture: fixture-table
 	uv run python -m fraudstream.pipelines.training_pipeline --input $(SMOKE_INPUT) --profile fixture \
 		--trials 3 $(OFFLINE)
 
-verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 verify-t25 verify-t28 ## Run every check that needs no running services
+# The package may not read the wall clock (ADR-0003), so the day comes from here.
+baf-benchmark: ## Compare the champion with monthly retrainings on BAF, in docs/results.md (needs make data)
+	uv run python -m fraudstream.monitoring.baf_benchmark --measured-on "$$(date +%F)"
+
+verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 verify-t25 verify-t28 verify-t29 ## Run every check that needs no running services
 
 verify-stack: verify-compose verify-t19 ## Run every check that needs running services
 
@@ -332,3 +336,7 @@ verify-t28: ## Verify the reasons for a rollback, the timeout of a stalled canar
 verify-t28-stack: ## Verify the rollback of a bad and of a crashing challenger on a real scorer (needs make up)
 	docker compose build scorer
 	uv run pytest -q -m integration tests/integration/test_rollout_pipeline.py -k rolled_back
+
+verify-t29: ## Verify the BAF drift benchmark on the synthetic fixture
+	uv run pytest -q tests/unit/monitoring/test_baf_benchmark.py \
+		tests/unit/fixtures/test_generate_baf_fixture.py
