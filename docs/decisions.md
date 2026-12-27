@@ -701,7 +701,7 @@ The feature cache of ADR-0024 is the only cache, so Prefect's own is off.
 ## ADR-0028: Promotion gate against the champion on the same holdout
 
 The rule on the false decline rate was replaced by
-[ADR-0047](#adr-0047-promotion-gate-on-cost-with-a-ceiling-on-false-declines). The rest still
+[ADR-0047](#adr-0047-promotion-gate-on-cost-and-the-rise-of-false-declines). The rest still
 applies.
 
 ### Context
@@ -1505,7 +1505,7 @@ and leaves the capture rate where it was.
   `holdout`. The first retraining cannot learn the tactic; a later one can, after the cooldown.
 - The promotion gate allowed no rise of the false decline rate. In the measured run it therefore
   rejected a retrained model that caught 76% of the new fraud instead of 10%.
-  [ADR-0047](#adr-0047-promotion-gate-on-cost-with-a-ceiling-on-false-declines) changes that rule.
+  [ADR-0047](#adr-0047-promotion-gate-on-cost-and-the-rise-of-false-declines) changes that rule.
 - After a successful promotion, `capture_rate` stays low until the labels of the old decisions have
   left its 30-day window. This can take 60 days, so one unnecessary trigger is possible.
 - A new champion brings its own baseline. One that is promoted while it still misses a new tactic has
@@ -1519,7 +1519,10 @@ and leaves the capture rate where it was.
 - A replay with more than one simulated day per second can hide a value from the trigger. The next
   day's value follows, so a trigger comes late rather than never.
 
-## ADR-0047: Promotion gate on cost, with a ceiling on false declines
+## ADR-0047: Promotion gate on cost and the rise of false declines
+
+Changed on 2026-12-26: the second rule was a ceiling on the rate itself, `fdr_ceiling` at 1%. It is
+now a limit on the rise above the champion, `fdr_increase`.
 
 ### Context
 
@@ -1529,14 +1532,22 @@ decline some of those. The gate rejected such a model for a false decline rate o
 0.1%, and the system could not recover. The rule compared one kind of error and ignored what the
 other one costs.
 
+The first version of this ADR set a ceiling of 1%, whatever the champion does. The
+[BAF benchmark](#adr-0052-the-baf-benchmark-shares-the-gate-and-the-drift-code) showed its weakness.
+Its champion declines 9% to 13% of the legitimate applications, so the ceiling rejected every
+retrained model, even one that declined fewer than the champion and cost less. A rule that keeps the
+worse model in place protects nobody. The rollout already compared the two models with each other.
+
 ### Decision
 
 - `cost` replaces `fdr`: missed fraud dollars plus `fp_cost` per false decline must be lower than
   the champion's on the same rows, each model at its own decline threshold. This is the function
   that chooses the thresholds, with the same `fp_cost`, so training and gate have one goal.
-- `fdr_ceiling` is new: the false decline rate must not exceed `max_false_decline_rate`, 1%,
-  whatever the champion does. A rate of exactly 1% passes. The gate config rejects a value of 1 or
-  more, because someone who writes `1.0` for 1% would switch the rule off.
+- `fdr_increase`: the false decline rate may be at most `max_false_decline_increase` above the
+  champion's on the same rows, 0.01 or 1 percentage point. The gate config rejects a value of 1 or
+  more, because someone who writes `1.0` for 1 point would switch the rule off.
+- The health check of a rollout uses the same value for the decline rate, so a model that passes the
+  gate is not stopped later by a stricter limit.
 - The PR-AUC margin and the slice rule of ADR-0028 stay.
 - A retraining is judged on the latest 14 days with released labels, read from `decisions` and
   `labels`, and not on the `holdout` of the split profile (April to June 2020). An integration test
@@ -1545,11 +1556,12 @@ other one costs.
 
 ### Alternatives considered
 
-- A fixed allowance, such as 0.5 percentage points more than the champion: simple, but it says
-  nothing about whether the caught fraud is worth it, and several promotions in a row could add up.
-- Cost without a ceiling: one very expensive fraud could justify declining a large share of
+- A fixed ceiling on the rate, the first version: promotions in a row cannot add up, but it blocks
+  every improvement of a champion that is above it.
+- Both, a ceiling and a limit on the rise: has the same weakness as the ceiling alone.
+- A limit on the rise without cost: says nothing about whether the caught fraud is worth it.
+- Cost without a limit: one very expensive fraud could justify declining a large share of
   customers, and `fp_cost` does not cover customers who leave after repeated declines.
-- A ceiling without cost: a model that costs more overall could still pass on PR-AUC.
 - Reading the latest labelled days in `make train` too: it has no event time to count back from, and
   it also has to work before the first replay. It keeps the `holdout` of its profile.
 
@@ -1557,7 +1569,10 @@ other one costs.
 
 - The model retrained after `tactic_shift` passes: 7,935 instead of 25,759 dollars in 14 days, with
   a false decline rate of 0.46% ([results](results.md#gate-on-cost-after-tactic_shift)).
-- The false decline rate can rise from one promotion to the next, but never above the ceiling.
+- **Nothing limits the false decline rate itself any more.** Each promotion may add up to 1 point, so
+  several in a row can add up. Each of them must also cost less than the one before.
+- On BAF, the retraining for month 4 now passes, with a false decline rate of 10.0% against 13.4%
+  ([results](results.md#baf-drift-benchmark)).
 - The result depends on `fp_cost`, which is an assumption. A higher value makes the gate stricter.
 - The cost of 14 days depends on a few large frauds, so it is noisier than PR-AUC. A model must pass
   both.
@@ -1634,10 +1649,10 @@ version became champion for all traffic at once.
   would be stopped by chance in about one of eight rollouts.
 - Latency and errors come from the scorer's metrics in Prometheus, which adds up several scorers and
   survives their restarts. `event_to_decision_seconds` got the label `model_role` for this.
-- The decline limit is the gate's `max_false_decline_rate`, so there is one number for how many more
-  customers may be turned away. Labels arrive too late to tell false declines from caught fraud, so
-  every additional decline counts as if it were false. The gate limits the rate itself, the rollout
-  how far it is above the champion's.
+- The decline limit is the gate's `max_false_decline_increase`, so there is one number for how many
+  more customers may be turned away. Labels arrive too late to tell false declines from caught fraud,
+  so every additional decline counts as if it were false. Both limit how far the challenger is above
+  the champion.
 - Unknown values and fewer than 200 decisions per model stop the rollout. It never goes on
   unchecked.
 - There is no check at 100%, because the champion decides nothing there. The metrics are stored.
@@ -1757,3 +1772,52 @@ the machine is the likely cause, which was not proven.
 - A challenger that is up to 50 ms slower at p99 passes, even if that is several times the champion's.
 - With few decisions, a pause of more than 50 ms can still stop a good challenger. That costs a
   rollout, not customers.
+
+## ADR-0052: The BAF benchmark shares the gate and the drift code
+
+### Context
+
+The benchmark should show how the project's own drift detection and promotion gate behave on real
+changes over time. Both read Sparkov's columns by name. BAF has other ones, and no amounts, since its
+rows are applications for a bank account.
+
+### Decision
+
+- The two modules now separate the columns from the rules. `detect_drift` takes the columns of its
+  reference. `gate` is `measure`, which reads Sparkov's columns, followed by `compare`, which
+  applies the limits. The benchmark has its own version of the first step only.
+- `proposed_credit_limit` stands for the amount, as the most that a fraudster can take.
+  `payment_type` stands for the merchant category. There are no slices by hour.
+- Every limit comes from the same config as in the live system, including `fp_cost` of $15.
+- **Both models are judged on month m, and the retraining uses the 3 months before it.** With
+  month m among its training months, the retrained model would be judged on rows it has seen.
+- The threshold is chosen on the last training month, with a model trained on the first two. The
+  final model is trained on all three and keeps that threshold.
+- The champion is never replaced, so all rows compare with the same model.
+- The command replaces only the text between two markers in `docs/results.md`.
+
+### Alternatives considered
+
+- Renaming BAF's columns to Sparkov's: needs a made-up time of day, and the gate would report slices
+  that mean nothing.
+- A threshold chosen on a random part of the training rows: splits are by time here.
+- Training on two months and keeping the third for the threshold only: the champion would not know
+  month 2, the latest one before the comparison starts.
+- Replacing the champion after a pass: closer to the live system, but each row would then depend on
+  the earlier ones, and drift would be measured from a moving start.
+- An own `fp_cost` for BAF: it would no longer be the same gate.
+
+### Consequences
+
+- Turning away an applicant costs $15 here, against a credit limit of at least $190. The cheapest
+  threshold is then very low: the champion declines 9% to 13% of the legitimate applications. The gate
+  compares the two models, so it still tells whether a retraining is better, but no bank would use
+  either of them with these settings.
+- The threshold is one of 0.01, 0.02 and so on, and the best one is near 0.02. One step changes the
+  false decline rate by several points, so `fdr_increase` depends much on that choice.
+- The final model has seen one month more than the model that its threshold was chosen for. Its scores
+  can be spread differently.
+- The benchmark takes the labels of a month as known when the next one starts. In the live system
+  they arrive after 30 days.
+- `score_psi` is not measured. The champion is trained on every row before month 3, so there are no
+  fair scores to compare with.

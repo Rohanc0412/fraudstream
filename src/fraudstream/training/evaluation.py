@@ -142,6 +142,25 @@ def label_hour_buckets(ts: "pd.Series[pd.Timestamp]") -> "pd.Series[str]":
     return starts.map(lambda start: f"{start:02d}-{start + BUCKET_HOURS:02d}")
 
 
+def compute_group_metrics(
+    names: "pd.Series[str]", labels: npt.NDArray[np.int64], scores: npt.NDArray[np.float64]
+) -> dict[str, Metrics]:
+    """Measure scores per group of rows.
+
+    Args:
+        names: Name of the group of each row, in row order; any index.
+        labels: Labels from validate_scores, in row order.
+        scores: Scores from validate_scores, in row order.
+
+    Returns:
+        The metrics of every group that occurs, sorted by name.
+    """
+    return {
+        str(name): compute_metrics(labels[rows], scores[rows])
+        for name, rows in sorted(names.groupby(names).indices.items())
+    }
+
+
 def compute_slice_metrics(
     transactions: pd.DataFrame, labels: npt.NDArray[np.int64], scores: npt.NDArray[np.float64]
 ) -> dict[str, dict[str, Metrics]]:
@@ -160,10 +179,7 @@ def compute_slice_metrics(
         "by_hour_bucket": label_hour_buckets(transactions["ts"]),
     }
     return {
-        slice_name: {
-            str(name): compute_metrics(labels[rows], scores[rows])
-            for name, rows in sorted(names.groupby(names).indices.items())
-        }
+        slice_name: compute_group_metrics(names, labels, scores)
         for slice_name, names in group_names.items()
     }
 

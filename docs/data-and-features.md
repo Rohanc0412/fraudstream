@@ -9,7 +9,7 @@ Purpose: describe the source data, the time-based splits, the labels and every f
 | Dataset | Folder | Use |
 | --- | --- | --- |
 | `kartik2112/fraud-detection` (Sparkov) | `data/raw` | Training and the replayed stream |
-| `sgpjesus/bank-account-fraud-dataset-neurips-2022` (BAF) | `data/baf` | Drift benchmark |
+| `sgpjesus/bank-account-fraud-dataset-neurips-2022` (BAF) | `data/baf` | [Drift benchmark](#baf-applications) |
 
 ### Ingestion
 
@@ -68,6 +68,40 @@ with 9999, a range no card network issues.
 
 As in the real files, `unix_time` is 2557 days behind `trans_date_trans_time`, and every merchant
 name starts with `fraud_`, whatever the label. Use `trans_date_trans_time` as event time.
+
+### BAF applications
+
+The [drift benchmark](architecture.md#baf-drift-benchmark) reads `data/baf/Base.csv`: 1,000,000
+applications for a bank account in 8 months, 0 to 7, of which 0.9% to 1.5% per month are fraud. It has
+no cards, no payments and no time within a month, so nothing here goes through the feature code or
+the stream.
+
+| BAF column | Use |
+| --- | --- |
+| `fraud_bool` | Label |
+| `month` | Time split only, never a model input |
+| `proposed_credit_limit` | Model input, and the dollars lost if the fraud is missed |
+| `payment_type` | Model input, and the slices of the promotion gate |
+| `device_fraud_count` | Dropped; it is 0 in every row |
+| The other 27 | Model inputs |
+
+The data was published by Feedzai (Jesus et al., "Turning the Tables", NeurIPS 2022) under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). `make data` downloads it, and
+the full benchmark reads it. This repository contains none of its rows.
+
+**The committed fixture `tests/fixtures/baf_small.csv` is synthetic, not BAF data.** The generator
+next to it draws every value from simple distributions and writes the same bytes for the same seed.
+Only the column names, types, category codes and rough value ranges follow BAF.
+
+| Property | Value |
+| --- | --- |
+| Rows | 20,000, 2,500 in each of the months 0 to 7 |
+| Fraud | 200 rows (1%), 25 in each month |
+| Fraud pattern | Mostly high credit limits and risk scores, housing status `BA`, names that do not match the email |
+| Drift | From month 3 on, more each month: `zip_count_4w`, `velocity_24h`, `velocity_4w`, `device_os` |
+
+Four of 29 features are below the limit of 40%, so `drift_flag` is `no` in every month of the fixture.
+Its scores say nothing about the real file.
 
 ## Splits
 

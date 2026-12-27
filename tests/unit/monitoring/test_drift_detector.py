@@ -90,6 +90,19 @@ def test_detect_drift_without_scores_has_no_score_psi(week: pd.DataFrame) -> Non
     assert result.score_psi is None
 
 
+def test_detect_drift_table_with_other_columns_compares_those() -> None:
+    table = pd.DataFrame({"income": np.arange(100.0), "source": ["app", "web"] * 50, "month": 0})
+    reference = create_reference(table, np.empty(0), 100, 42, ["income", "source"])
+
+    result = detect_drift(
+        reference, table.assign(source="web"), np.empty(0), CONFIG.feature_threshold, ["source"]
+    )
+
+    assert result.drift_share == 0.5
+    assert result.feature_drift["income"] == pytest.approx(0)
+    assert result.feature_drift["source"] >= CONFIG.feature_threshold
+
+
 def test_compute_score_psi_shift_near_zero_is_visible() -> None:
     small_scores = SCORES[SCORES < 0.01]
 

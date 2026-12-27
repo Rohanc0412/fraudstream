@@ -6,6 +6,7 @@ its methods, so that a higher score always means more drift; Evidently's default
 number of rows, and some of them are p-values, where lower means more drift.
 """
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -27,7 +28,6 @@ FEATURES_FILE_NAME = "features.parquet"
 SCORES_FILE_NAME = "holdout_scores.parquet"
 SCORE_COLUMN = "score"
 CATEGORICAL_FEATURES = ["category"]
-NUMERICAL_FEATURES = [name for name in FEATURE_NAMES if name not in CATEGORICAL_FEATURES]
 # Average distance between two distributions, in standard deviations of the reference.
 NUMERICAL_METHOD = "wasserstein"
 # Distance between two sets of shares, from 0 to 1.
@@ -61,7 +61,7 @@ class DriftReference(NamedTuple):
     """What the traffic looked like when a model was made.
 
     Attributes:
-        features: Sample of the rows that the model was trained on, with the columns FEATURE_NAMES.
+        features: Sample of the rows that the model was trained on, with one column per feature.
         holdout_scores: The model's score for every row of its holdout split.
     """
 
@@ -109,7 +109,11 @@ def load_drift_config(path: Path = MONITORING_CONFIG_PATH) -> DriftConfig:
 
 
 def create_reference(
-    train: pd.DataFrame, holdout_scores: npt.NDArray[np.float64], max_rows: int, seed: int
+    train: pd.DataFrame,
+    holdout_scores: npt.NDArray[np.float64],
+    max_rows: int,
+    seed: int,
+    feature_names: Sequence[str] = FEATURE_NAMES,
 ) -> DriftReference:
     """Take the reference of a new model.
 
@@ -119,11 +123,12 @@ def create_reference(
             look better than any the model gives later.
         max_rows: Most training rows to keep.
         seed: Seed of the random sample.
+        feature_names: Columns of train to compare later.
 
     Returns:
         The reference.
     """
-    sample = train[list(FEATURE_NAMES)].sample(min(max_rows, len(train)), random_state=seed)
+    sample = train[list(feature_names)].sample(min(max_rows, len(train)), random_state=seed)
     return DriftReference(sample.reset_index(drop=True), holdout_scores)
 
 
@@ -159,22 +164,26 @@ def detect_drift(
     features: pd.DataFrame,
     scores: npt.NDArray[np.float64],
     feature_threshold: float,
+    categorical_features: Sequence[str] = CATEGORICAL_FEATURES,
 ) -> DriftResult:
     """Compare a window with the reference.
 
     Args:
         reference: Reference of the champion.
-        features: Features of every decision in the window, at least one, with the columns
-            FEATURE_NAMES.
+        features: Features of every decision in the window, at least one, with the columns of the
+            reference.
         scores: Scores that the champion gave in the window; may be empty.
         feature_threshold: Score from which a feature counts as drifted.
+        categorical_features: Columns of the reference that hold names; all others hold numbers.
 
     Returns:
         The drift of the window. score_psi is None if there are no scores.
     """
     # Fixed types: Evidently would otherwise guess them from the values in each window.
+    names = list(reference.features.columns)
     definition = DataDefinition(
-        numerical_columns=NUMERICAL_FEATURES, categorical_columns=CATEGORICAL_FEATURES
+        numerical_columns=[name for name in names if name not in categorical_features],
+        categorical_columns=list(categorical_features),
     )
     preset = DataDriftPreset(
         num_method=NUMERICAL_METHOD, cat_method=CATEGORICAL_METHOD, threshold=feature_threshold
@@ -188,7 +197,7 @@ def detect_drift(
     values = {metric["config"]["column"]: float(metric["value"]) for metric in columns}
     return DriftResult(
         drift_share=float(summary["value"]["share"]),
-        feature_drift={name: values[name] for name in FEATURE_NAMES},
+        feature_drift={name: values[name] for name in names},
         score_psi=(compute_score_psi(reference.holdout_scores, scores) if scores.size else None),
     )
 

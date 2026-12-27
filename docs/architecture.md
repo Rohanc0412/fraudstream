@@ -107,7 +107,7 @@ threshold. The limits are in `config/model.yaml`. The version is rejected for ea
 | `pr_auc` | PR-AUC is not at least 0.005 above the champion's |
 | `slice:<name>` | PR-AUC of a category or part of the day fell by more than 0.03 |
 | `cost` | Missed fraud dollars plus 15 dollars per false decline are not below the champion's |
-| `fdr_ceiling` | More than 1% of the legitimate transactions are declined |
+| `fdr_increase` | The share of declined legitimate transactions is more than 1 percentage point above the champion's |
 
 The MLflow run gets the tags `gate_result` (`passed`, `rejected` or `bootstrap`), `gate_reasons` and
 `gate_champion_version`. Without a champion, the first registered version becomes champion. If that
@@ -166,6 +166,40 @@ is not compared. The settings are under `drift` in `config/monitoring.yaml`, and
 
 The reference is in the MLflow run of each version, in the folder `drift_reference`:
 `features.parquet` and `holdout_scores.parquet`.
+
+## BAF drift benchmark
+
+`make baf-benchmark` runs offline, without any service. It checks on a second dataset whether drift
+detection and the promotion gate say something useful when the data really changes over time. It uses
+the code of the live system, and only the
+[handling of BAF's columns](data-and-features.md#baf-applications) is its own.
+
+```mermaid
+flowchart LR
+    baf[BAF, months 0 to 7] -->|months 0 to 2| champion[Champion]
+    baf -->|the 3 months before month m| retrained[Retrained model]
+    champion --> gate[Limits of the promotion gate]
+    retrained --> gate
+    baf -->|month m, unseen by both| gate
+    baf -->|month m against months 0 to 2| drift[Drift detection]
+    gate --> table[docs/results.md]
+    drift --> table
+```
+
+There is one row for each month m from 3 to 7:
+
+| Column | Meaning |
+| --- | --- |
+| `drift_flag` | More than 40% of the features have drifted, the limit of the drift pipeline |
+| `champion_pr_auc` | PR-AUC in month m of the model trained on months 0 to 2 |
+| `retrained_pr_auc` | PR-AUC in month m of the model trained on the 3 months before |
+| `gate` | `passed`, or `rejected` with the reasons of the promotion gate |
+
+Month 3 is a control: both models have the same training months, so their scores must be equal and
+the gate must reject. The champion stays the same in all rows, even after `passed`. The log has the
+`drift_share`, the drifted features, the costs and the false decline rates. The reasons for this
+design are in
+[ADR-0052](decisions.md#adr-0052-the-baf-benchmark-shares-the-gate-and-the-drift-code).
 
 ## Label pipeline
 
@@ -253,7 +287,7 @@ until the end. The health check compares both models over the window of the step
 | `too_few_decisions` | A model decided fewer than 200 transactions in the window or, in the shadow step, the challenger scored fewer | `health_check.min_decisions` |
 | `error_rate` | The challenger failed on more than 0.1% of the transactions | `health_check.max_error_rate` |
 | `p99_latency` | Its p99 from sending to decision is more than 1.5 times the champion's and more than 50 ms above it. Not checked in the shadow step, where it decides nothing | `health_check.max_p99_ratio`, `health_check.min_p99_increase_seconds` |
-| `decline_rate` | It declines more than 1 percentage point more than the champion | `promotion_gate.max_false_decline_rate` in `config/model.yaml`, as in the gate |
+| `decline_rate` | It declines more than 1 percentage point more than the champion | `promotion_gate.max_false_decline_increase` in `config/model.yaml`, as in the gate |
 
 The other limits and the lengths of the steps are in `config/rollout.yaml`. The champion's decline
 rate comes from `decisions`. The challenger's comes from `shadow_scores`, which has its decision on
@@ -403,6 +437,7 @@ minus the offset that the group `fraudstream-scorer` has committed, both from Re
 | Model routing | `src/fraudstream/serving/model_router.py` | Built |
 | Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer and the drift, label and rollout pipelines |
 | Drift detection | `src/fraudstream/monitoring/drift_detector.py` | Built |
+| BAF drift benchmark | `src/fraudstream/monitoring/baf_benchmark.py` | Built; offline |
 | Drift pipeline | `src/fraudstream/pipelines/drift_pipeline.py` | Built; runs on the host |
 | Label join | `src/fraudstream/monitoring/label_join.py` | Built |
 | Label pipeline | `src/fraudstream/pipelines/label_pipeline.py` | Built; runs on the host |

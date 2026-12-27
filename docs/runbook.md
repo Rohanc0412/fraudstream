@@ -14,6 +14,7 @@ Run `make help` for the full list.
 | `make test` | Run the tests and enforce the 80% coverage floor |
 | `make verify` | Run every check that needs no running services |
 | `uv run python tests/fixtures/generate_sparkov_fixture.py` | Regenerate the test fixture |
+| `uv run python tests/fixtures/generate_baf_fixture.py` | Regenerate the synthetic BAF fixture |
 | `make data` | Download the Kaggle datasets into `data/raw` and `data/baf` |
 | `uv run python -m fraudstream.data.ingest` | Build `data/processed/transactions.parquet` |
 | `make features` | Build the feature table in `data/processed/features`, or reuse it |
@@ -28,6 +29,8 @@ Run `make help` for the full list.
 | `curl http://127.0.0.1:8003/metrics` | Read the drift gauges while `make drift` runs |
 | `make verify-t22` | Check drift detection on the test fixture |
 | `make verify-t22-stack` | Check the drift pipeline with the real Postgres and MLflow |
+| `make baf-benchmark` | Compare the champion with monthly retrainings on BAF, about 1 minute; needs `make data`; replaces its table in `docs/results.md` |
+| `make verify-t29` | Check the BAF benchmark on the synthetic fixture |
 | `make labels` | Measure the live model every simulated day until stopped with Ctrl+C |
 | `curl http://127.0.0.1:8004/metrics` | Read the live metrics while `make labels` runs |
 | `make verify-t23` | Check the label delay, the live metrics and their schedule; needs `make up` |
@@ -364,7 +367,7 @@ The services listen on 127.0.0.1 only.
 | `ConfigurationError` naming `fp_cost` | Invalid `thresholds` settings | Fix `config/model.yaml` |
 | `DataValidationError`: needs fraud and legitimate | The split has one class only | Use a longer period |
 | `ConfigurationError` naming a search range | Invalid `tuning` settings | Fix `config/model.yaml` |
-| `ConfigurationError` naming `promotion_gate` | Negative limit, or a ceiling of 1 (100%) or more | Fix `config/model.yaml` |
+| `ConfigurationError` naming `promotion_gate` | Negative limit, or a `max_false_decline_increase` of 1 (100 points) or more | Fix `config/model.yaml` |
 | New version rejected with `pr_auc,cost` on unchanged data | It equals the champion | None needed (ADR-0028) |
 | `ModelRegistryError`: no `decline_threshold` | Version not from the pipeline | Run `make train` |
 | `ModelRegistryError`: no `review_threshold` | Version not from the pipeline | Run `make train` |

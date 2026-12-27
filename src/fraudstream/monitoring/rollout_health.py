@@ -61,7 +61,7 @@ class HealthLimits(NamedTuple):
         max_error_rate: Largest share of transactions on which the challenger may fail.
         min_decisions: Fewest transactions per model.
         max_decline_increase: How far the challenger's decline rate may be above the champion's; the
-            max_false_decline_rate of the promotion gate.
+            max_false_decline_increase of the promotion gate.
     """
 
     max_p99_ratio: float
@@ -127,7 +127,9 @@ def load_health_limits(path: Path = ROLLOUT_CONFIG_PATH) -> HealthLimits:
             or the error rate is not from 0 to below 1.
     """
     values = yaml.safe_load(path.read_text(encoding="utf-8"))["health_check"]
-    limits = HealthLimits(**values, max_decline_increase=load_gate_config().max_false_decline_rate)
+    limits = HealthLimits(
+        **values, max_decline_increase=load_gate_config().max_false_decline_increase
+    )
     is_valid = (
         min(limits.max_p99_ratio, limits.min_decisions) > 0
         and limits.min_p99_increase_seconds >= 0
