@@ -20,7 +20,7 @@ KAGGLE := uv run kaggle
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
 	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26 verify-t27 \
 	verify-t28 verify-t28-stack verify-t29 verify-t30 verify-t31 \
-	verify-t31-latency demo demo-reset demo-open
+	verify-t31-latency verify-t32 demo demo-reset demo-open
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -197,7 +197,7 @@ verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify
 
 verify-stack: verify-compose verify-t19 verify-t30 ## Run every check that needs running services
 
-verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 verify-t27 verify-t28-stack verify-t31 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
+verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 verify-t27 verify-t28-stack verify-t31 verify-t32 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -378,3 +378,9 @@ verify-t31: ## Verify the reason codes on a one-day replay (needs make up)
 verify-t31-latency: ## Compare the latest steady p99 in docs/results.md with the first (not part of verify)
 	uv run pytest -q tests/unit/scripts/verify/test_check_latency.py
 	uv run python -m scripts.verify.check_latency
+
+verify-t32: ## Verify the console API: login, decision stream, queue, labels and model status (needs make up)
+	uv run pytest -q tests/unit/serving/api tests/unit/test_settings.py tests/unit/clients/test_kafka.py \
+		tests/unit/monitoring/test_metrics.py tests/unit/scripts/test_kind_up.py
+	docker compose build scorer
+	uv run pytest -q -m integration tests/integration/test_console_api.py

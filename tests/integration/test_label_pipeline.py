@@ -75,7 +75,16 @@ def store_decisions(
     thresholds = LoadedModel("1", Mock(), decline_threshold=0.5, review_threshold=0.1)
     columns = ["trans_num", "ts", "amt", "is_fraud"]
     decisions = [
-        (trans_num, ts, Jsonb({"amt": amt}), score, decide(score, thresholds), "1", "champion")
+        (
+            trans_num,
+            ts,
+            Jsonb({"amt": amt}),
+            score,
+            decide(score, thresholds),
+            "1",
+            "champion",
+            Jsonb([]),
+        )
         for trans_num, ts, amt, is_fraud in transactions[columns].itertuples(index=False, name=None)
         for score in (model(bool(is_fraud)),)
     ]

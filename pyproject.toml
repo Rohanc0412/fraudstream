@@ -6,6 +6,7 @@ readme = "README.md"
 authors = [{ name = "Rohan Chandrashekar" }]
 requires-python = "==3.12.*"
 dependencies = [
+    "bcrypt>=5",
     "confluent-kafka>=2.16.2",
     # Pinned: this version was tested with the pandas version below (ADR-0021).
     "evidently==0.7.23",
@@ -22,6 +23,7 @@ dependencies = [
     "pyarrow>=26.0.1",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "pyjwt>=2.10",
     "pyyaml>=6.0.5",
     "redis>=8.2.1",
     # Pinned: Windows Smart App Control blocks a compiled file in 1.10.0 (ADR-0020).
@@ -73,7 +75,11 @@ scoring = [
 # Installed in the API image.
 api = [
     { include-group = "scoring" },
+    "bcrypt>=5",
+    "confluent-kafka>=2.16.2",
     "fastapi>=0.165.2",
+    "psycopg[binary]>=3.3.10",
+    "pyjwt>=2.10",
     "uvicorn>=0.58.0",
 ]
 # Installed in the scorer image.

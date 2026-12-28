@@ -2,10 +2,11 @@
 
 from pathlib import Path
 
+import bcrypt
 import pytest
 from pydantic import ValidationError
 
-from fraudstream.settings import Settings
+from fraudstream.settings import ConsoleSettings, Settings
 
 ENVIRONMENT = {
     "KAFKA_BOOTSTRAP_SERVERS": "broker:9092",
@@ -74,3 +75,30 @@ def test_settings_env_example_sets_every_value(monkeypatch: pytest.MonkeyPatch) 
         settings.postgres_dsn.get_secret_value()
         == "postgresql://fraudstream:change-me@127.0.0.1:5432/fraud"
     )
+
+
+@pytest.mark.unit
+def test_console_settings_env_example_has_valid_login(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("CONSOLE_USERNAME", "CONSOLE_PASSWORD_HASH", "CONSOLE_JWT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+
+    settings = ConsoleSettings(_env_file=ENV_EXAMPLE)
+
+    password_hash = settings.console_password_hash.get_secret_value().encode()
+    assert settings.console_username == "analyst"
+    assert bcrypt.checkpw(b"change-me", password_hash)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("console_password_hash", "the-password-itself"),
+        ("console_jwt_secret", "too-short-for-a-key"),
+    ],
+)
+def test_console_settings_invalid_secret_raises_without_value(name: str, value: str) -> None:
+    with pytest.raises(ValidationError, match=name) as caught:
+        ConsoleSettings(_env_file=ENV_EXAMPLE, **{name: value})
+
+    assert value not in str(caught.value)

@@ -57,6 +57,7 @@ Run `make help` for the full list.
 | `make load-test-api` | Load `POST /score` with k6 for 1 minute |
 | `make verify-t21` | Check `POST /score`, a 1-minute load test per mode and the k6 script |
 | `make verify-t31` | Check the reasons on a one-day replay; needs `make up` |
+| `make verify-t32` | Check the console API: login, decision stream, queue, verdicts and model status; needs `make up` |
 | `make verify-t31-latency` | Check that the latest steady p99 in `docs/results.md` is at most 20% above the first; by hand only, after `make load-test MODE=steady` |
 | `make train-baseline` | Train the baseline and log it to the MLflow server |
 | `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
@@ -314,7 +315,10 @@ gh auth token | docker login ghcr.io --username <github user> --password-stdin
 
 ## Environment variables
 
-Copy `.env.example` to `.env` and change both passwords before the first `make up`. Set
+Copy `.env.example` to `.env` and change both passwords before the first `make up`. Before the first
+`make api` or `make kind-up`, replace `CONSOLE_PASSWORD_HASH` and `CONSOLE_JWT_SECRET` with the
+commands in `.env.example`; its values are public. Keep the single quotes around the hash, because
+Docker Compose would replace the parts after each `$`. Then run `make api` again after any change. Set
 `CARD_ID_SALT` before the first ingest and keep it: a new value changes every `card_id`. Every
 variable is required.
 
@@ -328,6 +332,9 @@ variable is required.
 | `PROMETHEUS_URL` | Prometheus server |
 | `GRAFANA_URL` | Grafana server |
 | `CARD_ID_SALT` | Secret key that turns card numbers into `card_id` |
+| `CONSOLE_USERNAME` | Name of the one analyst account; API only |
+| `CONSOLE_PASSWORD_HASH` | bcrypt hash of its password; API only |
+| `CONSOLE_JWT_SECRET` | Key that signs the sessions, at least 32 characters; a new one ends every session; API only |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD` | Postgres superuser; Docker Compose and kind only |
 | `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | Grafana login; Docker Compose and kind only |
 
@@ -359,6 +366,10 @@ The services listen on 127.0.0.1 only.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `ValidationError` for `Settings` | A required variable is missing | Add it to `.env` |
+| `make api` fails, log has a `ValidationError` for `ConsoleSettings` | A `CONSOLE_` variable is missing or invalid | Add all three to `.env`, see [Environment variables](#environment-variables) |
+| `make kind-up` says `set CONSOLE_... in .env` | `.env` is older than the console | The same |
+| Login works, but the next request gets a 401 | The browser drops the secure cookie, because the page is neither HTTPS nor on this machine | Open the console through 127.0.0.1 or HTTPS |
+| `open_alerts` is null | Prometheus does not answer | Run `make up` |
 | `required variable ... is missing a value` | There is no `.env` | Copy `.env.example` to `.env` |
 | `port is already allocated` | Another program uses the port | Stop it, then run `make up` |
 | `password authentication failed` | The password changed after the first start | See below |

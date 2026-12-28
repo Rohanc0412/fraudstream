@@ -37,3 +37,12 @@ def test_create_kafka_consumer_disables_auto_commit(settings: Settings) -> None:
     config = consumer_class.call_args.args[0]
     assert config["group.id"] == "scorer"
     assert config["enable.auto.commit"] is False
+    assert config["auto.offset.reset"] == "earliest"
+
+
+@pytest.mark.unit
+def test_create_kafka_consumer_start_at_latest_skips_old_messages(settings: Settings) -> None:
+    with patch("fraudstream.clients.kafka.Consumer") as consumer_class:
+        create_kafka_consumer(settings, group_id="console", start_at="latest")
+
+    assert consumer_class.call_args.args[0]["auto.offset.reset"] == "latest"

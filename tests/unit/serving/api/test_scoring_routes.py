@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from fakeredis import FakeRedis
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from fraudstream.data.event_models import DecisionEvent, TransactionEvent
@@ -14,7 +15,7 @@ from fraudstream.features.state_store import RedisStore, process
 from fraudstream.registry.model_loader import LiveModels, LoadedModel
 from fraudstream.serving.api import scoring_routes
 from fraudstream.serving.api.app import create_app
-from fraudstream.serving.api.scoring_routes import TransactionScorer
+from fraudstream.serving.api.scoring_routes import TransactionScorer, open_scorer, router
 from fraudstream.serving.model_router import CANARY_PCT_KEY
 from fraudstream.streaming.transaction_replayer import build_events
 from tests.fixtures.fake_explainer import FirstFeaturesExplainer
@@ -128,7 +129,9 @@ def test_application_start_loads_models_and_stop_ends_watcher(
     monkeypatch.setattr(scoring_routes, "create_redis_client", lambda _settings: redis_client)
     monkeypatch.setattr(scoring_routes, "LiveModelWatcher", FakeWatcher)
 
-    with TestClient(create_app()) as client:
+    app = FastAPI(lifespan=open_scorer)
+    app.include_router(router)
+    with TestClient(app) as client:
         assert post(client, card_events[0]).status_code == 200
         assert not stops[0].is_set()
 

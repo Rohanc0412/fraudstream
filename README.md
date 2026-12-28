@@ -9,7 +9,8 @@ splits, the feature table, baseline training, the training pipeline with its pro
 Kafka topics, the transaction replayer, the scoring consumer with shadow mode, canary routing and
 reason codes, metrics, drift detection, live metrics from delayed labels, the retrain trigger, the
 step-by-step rollout with automatic rollback and the deployment to a local Kubernetes cluster exist.
-The API scores single transactions; it has no login yet.
+The API scores single transactions and serves the analyst console behind a login; the console's web
+page does not exist yet.
 
 **Latency:** at a steady 100 events per second, a decision takes 18 ms (p50) and 43 ms (p99) from
 sending the transaction to the stored decision. One scorer sustains 159 events per second, three
@@ -24,7 +25,7 @@ Windows, install Git for Windows in its default folder; Make runs its recipes in
 uv sync                    # create .venv with the locked dependencies
 uv run pre-commit install  # turn on the commit hooks
 make verify                # run every check that needs no running services
-cp .env.example .env       # then change the two passwords and CARD_ID_SALT
+cp .env.example .env       # then change the passwords, CARD_ID_SALT and the CONSOLE_ secrets
 make up                    # start the local services and wait until they are healthy
 make verify-stack          # run every check that needs the services
 make data                  # download the Kaggle datasets

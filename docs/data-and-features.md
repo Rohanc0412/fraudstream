@@ -133,7 +133,9 @@ In production, a label arrives as a chargeback long after its transaction. The r
 It leaves `is_fraud` out of the stream and writes it to the Postgres table `labels`, where
 `available_at` is `ts` plus 30 days of event time (`labels.delay_days` in `config/monitoring.yaml`).
 The label pipeline uses only labels that have become available. A label also has a source:
-`chargeback`, or `analyst` for a verdict from a manual review. The live metrics use chargebacks only.
+`chargeback`, or `analyst` for a verdict from the console. The live metrics and the training data use
+chargebacks only: analysts judge mostly what the model has flagged, so their labels are a biased
+sample.
 The columns are listed in [Architecture](architecture.md#labels-table).
 
 ### Injected drift
