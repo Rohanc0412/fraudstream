@@ -138,6 +138,13 @@ Purpose: map each concept to the file and function that implements it.
 | Deployment test | `tests/e2e/test_kind_cluster.py` | `test_replayed_day_*` | Replay Job, then counts rows in Postgres |
 | API application | `serving/api/app.py` | `create_app` | FastAPI; loads the models at startup |
 | Scoring over HTTP | `serving/api/scoring_routes.py` | `answer_score` | Reads the card state, stores nothing |
+| Login of the console | `serving/api/auth.py` | `log_in` | bcrypt hash from the settings, then a JWT in an httpOnly cookie |
+| Session check | `serving/api/auth.py` | `require_analyst` | Dependency of the whole console router |
+| Live decisions in the browser | `serving/api/console_routes.py` | `stream_decisions` | Server-sent events; a consumer group per connection, from the latest offset |
+| Review queue | `serving/api/console_routes.py` | `read_queue` | Flagged decisions without an analyst label; pages by the last `trans_num` |
+| Analyst verdicts | `serving/api/console_routes.py` | `store_label` | Upsert on `(trans_num, source)`, so chargebacks stay |
+| Model status | `serving/api/console_routes.py` | `read_model_status` | MLflow aliases, Redis controls, Prometheus alerts |
+| Verdicts kept out of training | `tests/integration/test_console_api.py` | `test_training_labels_*` | Contradicts 20 labels and compares the training rows |
 | One scoring path for stream and API | `serving/model_router.py` | `score_transaction` | Features, model choice, score, decision |
 | Demo steps and their checks | `scripts/demo_steps.py` | `Demo` | One method per step, `check` ends the demo on a failure |
 | Demo texts | `scripts/demo_script.py` | `load_step_texts` | Reads the table in `docs/demo-guide.md` |

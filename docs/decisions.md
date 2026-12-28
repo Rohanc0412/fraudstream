@@ -1943,3 +1943,56 @@ registered. Upgrade LightGBM and remove the exception as soon as a fixed release
   over 7 days, share their weight.
 - The column needs migration 0009 before the new scorer starts. An older scorer still works with it.
 - Rows from before the migration have an empty list, also reviews and declines.
+
+## ADR-0055: Console API with one account and a session cookie
+
+### Context
+
+An analyst needs to see decisions as they are made, judge the flagged ones and know which model is
+live. The API had only `POST /score`, without a login. Verdicts must not reach the training data:
+analysts judge mostly what the model has flagged, so their labels are a biased sample.
+
+### Decision
+
+- **Login.** One account, from three settings that only the API reads (`ConsoleSettings`), so the
+  scorer and the pipelines start without them. The API stops at the start if one is missing or if the
+  hash is not a bcrypt hash.
+- **Session.** A JWT, signed with HS256 and valid for 8 hours, in a cookie with `HttpOnly`, `Secure`
+  and `SameSite=Strict`. It ends in real time. This is an exception to the event-time rule like the
+  latency metrics: the simulated clock can stand still or run 1,000 times faster.
+- **One check for all routes.** The session check belongs to the console router, not to each route.
+  A test compares the routes in the OpenAPI schema with the list that must answer 401.
+- **`POST /score` stays outside `/api`** and without a login, for the load test. A test fails if
+  Compose publishes the port anywhere but on 127.0.0.1.
+- **Stream.** Server-sent events with FastAPI's own `EventSourceResponse`. Each connection has a
+  consumer group with a random name that starts at the latest offset and commits nothing. The messages
+  are passed on unchanged.
+- **Queue pages** start after the last `trans_num` of the page before, not at a row number. New
+  decisions and verdicts therefore neither repeat nor hide an entry.
+- **Verdicts** are rows with the source `analyst`. The same verdict again changes nothing, another one
+  replaces it. `available_at` is the latest event time in `decisions`, as the verdict is known at once.
+- **Alerts** are null, not an empty list, if Prometheus does not answer.
+
+### Alternatives considered
+
+- A session table in Postgres: a session could be ended early, but each request would need a query.
+- WebSockets for the stream: they also carry messages from the browser, which nothing here needs, and
+  the browser does not reconnect by itself.
+- One consumer in the API that serves all connections: fewer connections to Kafka, but code for slow
+  and leaving clients, for a console with one account.
+- Only the first verdict counts: an analyst could not correct a mistake.
+- An index on the flagged decisions: the slowest page took 51 ms without and 10 ms with it, see
+  [Results](results.md#review-queue).
+- A connection pool for Postgres: another dependency, to save a few milliseconds per request.
+
+### Consequences
+
+- There is no logout and no limit on login attempts; bcrypt only slows them down. Add a limit before
+  the console is reachable from the internet.
+- A new `CONSOLE_JWT_SECRET` ends every session. A new password alone does not.
+- `.env.example` has a public password hash and key, so that CI can start the API. They must be
+  replaced, like the other passwords in that file.
+- A stream ends when Kafka reports an error; the browser connects again. Decisions made meanwhile are
+  missing in the stream, but not in the queue.
+- A stop of the API waits at most 3 seconds for open streams.
+- While MLflow does not answer, `/api/model/status` waits for the retries of its client.

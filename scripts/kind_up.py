@@ -52,6 +52,9 @@ SECRETS = {
         "GF_SECURITY_ADMIN_USER": "GRAFANA_ADMIN_USER",
         "GF_SECURITY_ADMIN_PASSWORD": "GRAFANA_ADMIN_PASSWORD",
     },
+    "fraudstream-console": {
+        name: name for name in ("CONSOLE_USERNAME", "CONSOLE_PASSWORD_HASH", "CONSOLE_JWT_SECRET")
+    },
 }
 FIXTURE_CSV = REPO_ROOT / "tests" / "fixtures" / "sparkov_small.csv"
 FIXTURE_PARQUET = REPO_ROOT / "data" / "processed" / "smoke" / "transactions.parquet"

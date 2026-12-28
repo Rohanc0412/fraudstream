@@ -371,6 +371,17 @@ The p99 at the steady load of 100 per second is still to be measured on a quiet 
 the [load test](#load-test) table reached 8.79 s, far above the limit of 51.6 ms (20% above the 43 ms
 of 2026-12-24), so `make verify-t31-latency` fails until there is a better run.
 
+## Review queue
+
+Measured on 2026-12-28 on the same machine with `EXPLAIN ANALYZE`, for one page of 50 decisions.
+
+| Table | Page | Without an index on flagged decisions | With it |
+| --- | --- | --- | --- |
+| 555,000 synthetic decisions, 0.6% flagged, almost all judged | First; must skip 3,000 judged ones | 51 ms | 10 ms |
+| 525,661 real decisions, 0.6% flagged, none judged | Last | 0.2 ms | 0.1 ms |
+
+The index is not worth another migration, so there is none.
+
 ## Drift detection
 
 Measured on 2026-12-24 on the same machine, on Windows: the stored decisions of model version 1 for

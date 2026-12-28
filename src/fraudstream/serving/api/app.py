@@ -1,27 +1,50 @@
 """Create the FastAPI application that the api container runs.
 
-It answers health checks and scores single transactions. The console routes will be added to this
-application.
+It answers health checks, scores single transactions at /score and serves the analyst console below
+/api. Only the console has a login. /score has none, so its port must stay on 127.0.0.1, and a proxy
+in front of the console may forward only /api.
 
 Usage: uvicorn --factory fraudstream.serving.api.app:create_app
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
-from fraudstream.serving.api.scoring_routes import open_scorer, router
+from fraudstream.serving.api import console_routes, scoring_routes
+from fraudstream.serving.api.auth import login_router
 
 HEALTH_PATH = "/healthz"
+CONSOLE_PREFIX = "/api"
+
+
+@asynccontextmanager
+async def open_connections(app: FastAPI) -> AsyncIterator[None]:
+    """Prepare the console and the scorer until shutdown.
+
+    Args:
+        app: Application whose state gets their connections.
+
+    Yields:
+        Nothing; the application serves requests meanwhile.
+    """
+    # The console first: a missing login setting then shows before the models are loaded.
+    async with console_routes.open_console(app), scoring_routes.open_scorer(app):
+        yield
 
 
 def create_app() -> FastAPI:
     """Build the application with every route.
 
     Returns:
-        An application that connects to Redis and MLflow when a server starts it.
+        An application that connects to the services when a server starts it.
     """
-    app = FastAPI(title="FraudStream", lifespan=open_scorer)
+    app = FastAPI(title="FraudStream", lifespan=open_connections)
     app.add_api_route(HEALTH_PATH, read_health, methods=["GET"])
-    app.include_router(router)
+    app.include_router(scoring_routes.router)
+    app.include_router(login_router, prefix=CONSOLE_PREFIX)
+    app.include_router(console_routes.router, prefix=CONSOLE_PREFIX)
     return app
 
 

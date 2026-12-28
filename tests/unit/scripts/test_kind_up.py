@@ -19,6 +19,9 @@ ENVIRONMENT = {
     "GRAFANA_ADMIN_USER": "admin",
     "GRAFANA_ADMIN_PASSWORD": "grafana-password",
     "CARD_ID_SALT": "salt",
+    "CONSOLE_USERNAME": "analyst",
+    "CONSOLE_PASSWORD_HASH": "$2b$hash",
+    "CONSOLE_JWT_SECRET": "key",
 }
 
 
@@ -30,6 +33,11 @@ def test_build_secrets_gives_each_service_only_its_own_login() -> None:
         "fraudstream-grafana": {
             "GF_SECURITY_ADMIN_USER": "admin",
             "GF_SECURITY_ADMIN_PASSWORD": "grafana-password",
+        },
+        "fraudstream-console": {
+            "CONSOLE_USERNAME": "analyst",
+            "CONSOLE_PASSWORD_HASH": "$2b$hash",
+            "CONSOLE_JWT_SECRET": "key",
         },
     }
 

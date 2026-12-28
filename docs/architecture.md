@@ -10,7 +10,8 @@ from card history and the stores for card state exist too. The batch feature bui
 write the feature table. The transaction replayer sends the `replay` split to Kafka and stores its
 labels in Postgres; on request it adds drift from a chosen day on. The scoring consumer reads the
 transactions and writes a decision for each. In shadow mode it also stores what the challenger would
-have decided. The API scores single transactions in the same way, but stores nothing. The training
+have decided. The API scores single transactions in the same way, but stores nothing. It also serves
+the analyst console: live decisions, the review queue, verdicts and the model status. The training
 pipeline reads the feature table, registers a model version and makes it the champion if it passes
 the promotion gate. The drift pipeline compares each week of decisions with the champion's training
 data and shows the result to Prometheus. The label pipeline measures the decisions every simulated
@@ -37,6 +38,10 @@ flowchart LR
     registry -->|champion, challenger| api
     scorer -->|decision rows, shadow scores| postgres[(Postgres)]
     scorer -->|decisions topic| console[Console API]
+    postgres <-->|review queue, analyst labels| console
+    redis -->|rollout controls| console
+    registry -->|aliases| console
+    prometheus -->|firing alerts| console
     scorer -->|invalid messages| dlq[transactions.dlq]
     postgres -->|decisions of a week| drift[Drift pipeline]
     registry -->|reference of the champion| drift
@@ -376,6 +381,21 @@ config, so the rules repeat its numbers, and a unit test fails if they differ. T
 only reads Redis and the registry, so the consumer stays the one writer of decisions and card
 states. The request format is on the [API](api.md#scoring-endpoints) page.
 
+## Console API
+
+The same process serves the console below `/api`, behind a login. It reads what other components have
+written and writes only analyst labels:
+
+| Endpoint | Reads | Writes |
+| --- | --- | --- |
+| `/api/stream/decisions` | Topic `decisions`, with a consumer group per connection | Nothing |
+| `/api/queue` | Tables `decisions` and `labels` | Nothing |
+| `/api/labels` | Table `decisions` | Table `labels`, rows with the source `analyst` |
+| `/api/model/status` | MLflow aliases, Redis rollout keys, Prometheus alerts | Nothing |
+
+The requests are on the [API](api.md#console-endpoints) page, the reasons in
+[ADR-0055](decisions.md#adr-0055-console-api-with-one-account-and-a-session-cookie).
+
 ## Metrics
 
 Prometheus scrapes Redpanda, the drift, label and rollout pipelines and every scorer container, found
@@ -481,7 +501,7 @@ minus the offset that the group `fraudstream-scorer` has committed, both from Re
 | Client factories | `src/fraudstream/clients/` | Built |
 | Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
 | Local services | `docker-compose.yml` | Built |
-| API | `src/fraudstream/serving/api/` | Health check and `POST /score`; no login yet |
+| API | `src/fraudstream/serving/api/` | Built: health check, `POST /score` and the console API with a login; the console itself is not built |
 | Scripted demo | `scripts/run_demo.py`, `scripts/demo_*.py` | Built; runs on the host |
 | Load tests | `scripts/run_load_test.py`, `load_tests/score_endpoint.js` | Built |
 | Kubernetes manifests | `deploy/k8s/` | Built for kind |
@@ -506,7 +526,7 @@ only.
 | MLflow | Tracking server, model registry and artifact proxy | `mlflow:5000` | `mlflow-artifacts` |
 | Prefect | Pipeline scheduling and run history | `prefect:4200` | `prefect-data` |
 | Scorer | Scoring consumer, metrics on port 8000 | `scorer:8000` | None |
-| API | `POST /score` | `api:8000` | None |
+| API | `POST /score` and the console API | `api:8000` | None |
 | Prometheus | Scrapes itself, Redpanda, the scorer and, on the host, the drift, label and rollout pipelines | `prometheus:9090` | `prometheus-data` |
 | Alertmanager | Sends alerts to the retrain trigger on the host | `alertmanager:9093` | `alertmanager-data` |
 | Grafana | Dashboards from Git, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
@@ -654,9 +674,10 @@ The primary key is `trans_num` with `source`.
 | `trans_num` | ID of the transaction |
 | `is_fraud` | True for fraud |
 | `ts` | Event time of the transaction |
-| `available_at` | `ts` plus `labels.delay_days` from `config/monitoring.yaml` |
-| `source` | `chargeback` or `analyst`; nothing writes `analyst` labels yet |
+| `available_at` | For a chargeback, `ts` plus `labels.delay_days` from `config/monitoring.yaml`; for a verdict, the latest event time that the scorer had reached |
+| `source` | `chargeback` from the replayer, or `analyst` from the console |
 
 The replayer writes the labels before it sends the transactions. A reader must therefore compare
 `available_at` with the event-time clock and skip labels that are not available yet. A replay replaces
-a stored chargeback label that differs from its own, for example after a replay with drift.
+a stored chargeback label that differs from its own, for example after a replay with drift. It never
+changes an analyst label. The live metrics and the training data read only chargebacks.

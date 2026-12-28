@@ -1,5 +1,7 @@
 """Tests for the metrics module."""
 
+import io
+import json
 import math
 import socket
 import time
@@ -272,3 +274,18 @@ def test_wait_for_last_scrape_sleeps_as_configured(
     metrics.wait_for_last_scrape(path)
 
     assert slept == [7]
+
+
+@pytest.mark.unit
+def test_fetch_firing_alerts_leaves_out_pending_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    alerts = [{"state": state, "labels": {"alertname": state}} for state in ("firing", "pending")]
+    urls = []
+
+    def urlopen(url: str, timeout: float) -> io.StringIO:  # noqa: ARG001 - as in urllib
+        urls.append(url)
+        return io.StringIO(json.dumps({"data": {"alerts": alerts}}))
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    assert metrics.fetch_firing_alerts("http://prometheus") == alerts[:1]
+    assert urls == ["http://prometheus/api/v1/alerts"]

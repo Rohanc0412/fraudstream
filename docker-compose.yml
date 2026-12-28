@@ -139,11 +139,21 @@ services:
     build:
       context: .
       dockerfile: deploy/docker/api.Dockerfile
-    environment: *settings
+    environment:
+      <<: *settings
+      # Without a value here, Compose passes them on from .env and the other services start without
+      # them. The API itself stops if one is missing.
+      CONSOLE_USERNAME:
+      CONSOLE_PASSWORD_HASH:
+      CONSOLE_JWT_SECRET:
     ports:
       - "127.0.0.1:8002:8000"
     depends_on:
+      redpanda:
+        condition: service_healthy
       redis:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
       mlflow:
         condition: service_healthy

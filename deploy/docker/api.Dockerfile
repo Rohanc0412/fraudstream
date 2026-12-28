@@ -25,6 +25,8 @@ ENV PATH=/opt/api/bin:$PATH PYTHONPATH=/app/src PYTHONUNBUFFERED=1 PYTHONDONTWRI
     OMP_NUM_THREADS=1
 USER 10001
 EXPOSE 8000
-# The connection settings are set where the container runs.
+# The connection settings are set where the container runs. A decision stream never ends by itself, so
+# a stop waits only a few seconds for open ones.
 CMD ["uvicorn", "--factory", "fraudstream.serving.api.app:create_app", \
-     "--host", "0.0.0.0", "--port", "8000"]
+     "--host", "0.0.0.0", "--port", "8000", \
+     "--timeout-graceful-shutdown", "3"]

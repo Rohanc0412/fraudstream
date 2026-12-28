@@ -4,7 +4,8 @@ The scoring consumer counts its work here, the drift and label pipelines set the
 rollout pipeline counts its rollbacks, and Prometheus collects the numbers of each over HTTP. The
 module also holds the one wall-clock read that the pipeline stages may use. The replayer stamps each
 message with it, so that the time from sending to decision can be measured. The rollout pipeline
-also notices with it that event time stands still. Everything else runs on event time.
+also notices with it that event time stands still, and the API ends sessions with it. Everything
+else runs on event time.
 """
 
 import json
@@ -15,7 +16,7 @@ import urllib.request
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
 import yaml
 from prometheus_client import (
@@ -367,12 +368,35 @@ def query_prometheus(url: str, expression: str, at: float | None = None) -> floa
         OSError: If Prometheus does not answer in time.
     """
     parameters = {"query": expression} | ({} if at is None else {"time": str(at)})
-    with urllib.request.urlopen(  # noqa: S310 - address from our settings
-        f"{url}/api/v1/query?{urllib.parse.urlencode(parameters)}", timeout=FETCH_TIMEOUT_SECONDS
-    ) as response:
-        results = json.load(response)["data"]["result"]
+    results = _call_prometheus(url, f"query?{urllib.parse.urlencode(parameters)}")["result"]
     value = float(results[0]["value"][1]) if len(results) == 1 else math.nan
     return None if math.isnan(value) else value
+
+
+# Any: labels and annotations depend on the alert rule.
+def fetch_firing_alerts(url: str) -> list[dict[str, Any]]:
+    """Read the alerts that fire now, without those whose condition has not held long enough yet.
+
+    Args:
+        url: Base URL of Prometheus.
+
+    Returns:
+        The alerts as the Prometheus API gives them, with labels, annotations and activeAt.
+
+    Raises:
+        OSError: If Prometheus does not answer in time.
+    """
+    alerts = _call_prometheus(url, "alerts")["alerts"]
+    return [alert for alert in alerts if alert["state"] == "firing"]
+
+
+# Any: the shape depends on the endpoint.
+def _call_prometheus(url: str, endpoint: str) -> dict[str, Any]:
+    with urllib.request.urlopen(  # noqa: S310 - address from our settings
+        f"{url}/api/v1/{endpoint}", timeout=FETCH_TIMEOUT_SECONDS
+    ) as response:
+        data: dict[str, Any] = json.load(response)["data"]
+    return data
 
 
 def _serve_on_host(port_name: str, path: Path, registry: CollectorRegistry) -> None:
