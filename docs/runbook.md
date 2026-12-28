@@ -45,6 +45,12 @@ Run `make help` for the full list.
 | `make force-bad-challenger` | Demo: roll out a bad model that is rolled back at 10%; needs `make scorer` and a running replay |
 | `make verify-t28` | Check the reasons for a rollback, the timeout and the bad challenger |
 | `make verify-t28-stack` | Check the rollback of a bad and of a crashing challenger on a real scorer; needs `make up` |
+| `make demo` | Show drift, retraining, rollout and rollback on the real data, more than an hour; needs `make up`, `make data` and the Parquet file |
+| `make demo FAST=1` | The same on the test fixture in less than 15 minutes; needs only `make up` |
+| `make demo PRESENTER=1` | The same with a pause and a talking point before each step; add `DRY_RUN=1` to only print them |
+| `make demo-reset` | Clean state for the demo: version 1 as champion, canary share 0; **deletes every decision, label and card state** |
+| `make demo-open` | Open the console, Grafana, MLflow and Prefect in the browser |
+| `make verify-t30` | Check the demo three times on empty volumes and once after a reset, about 1 hour; stops your services meanwhile and starts them again |
 | `make load-test` | Measure the capacity of one scorer for 10 minutes and append a row to `docs/results.md` |
 | `make load-test MODE=steady` | The same at 100 events per second, for the latency at normal load |
 | `make load-test MODE=scale-out` | The capacity of 3 scorers; one is left afterwards |
@@ -56,6 +62,7 @@ Run `make help` for the full list.
 | `make train-smoke` | The same on the test fixture with 3 trials, logged to `mlruns/`, without services |
 | `make train-fixture` | The same as `make train-smoke`, but registered in the MLflow server |
 | `make down` | Stop the local services and keep their data |
+| `make down VOLUMES=1` | Stop them and **delete all their data**, also the models. `make down -v` only prints the version of Make |
 | `make verify-stack` | Run every check that needs running services |
 | `make verify-compose` | The same without Kubernetes, as the `parity` job in CI does |
 | `make verify-t17` | Compare the scorer's features with the batch builder's |
@@ -198,6 +205,11 @@ model really decides those transactions**, so use it on the local stack only. It
 behind the alias `challenger`; the log entry `forced challenger without the promotion gate` names the
 old one as `replaced_version`. The alias then stays on the bad version. `make rollout` refuses it, and
 the next retraining that passes the gate replaces it.
+
+`make demo` and `make demo-reset` leave a scorer container that uses the model and the settings of
+the demo. Run `make scorer` to go back to the normal ones; the demo never changes the normal model.
+The logs of the pipelines are in `data/processed/demo/<mode>/logs/`. What to do when a step fails
+is in the [demo guide](demo-guide.md#if-something-goes-wrong).
 
 The number of rollbacks is `rollbacks_total` at <http://127.0.0.1:9090>. It comes from port 8006 for
 the retrain trigger and from port 8007 for `make rollout` and `make force-bad-challenger`

@@ -37,6 +37,7 @@ make migrate               # create the database tables
 make scorer                # start the scoring consumer
 make api                   # start the HTTP API on port 8002
 uv run python -m fraudstream.streaming.transaction_replayer --end 2020-07-02  # replay one day
+make demo FAST=1           # show drift, retraining, rollout and rollback in under 15 minutes
 make load-test             # measure the scorer's throughput for 10 minutes
 make load-test MODE=steady # measure the latency at 100 events per second
 make kind-up               # or run everything in a local Kubernetes cluster (needs kind, kubectl)
@@ -49,4 +50,5 @@ make help                  # list all commands
 - [Architecture](docs/architecture.md): components and data flow
 - [Decisions](docs/decisions.md): design choices and their trade-offs
 - [Runbook](docs/runbook.md): commands, configuration and fixes for common failures
+- [Demo guide](docs/demo-guide.md): the nine steps of the demo, with talking points
 - [Code tour](docs/code-tour.md): where each concept lives in the code

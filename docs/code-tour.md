@@ -136,6 +136,12 @@ Purpose: map each concept to the file and function that implements it.
 | API application | `serving/api/app.py` | `create_app` | FastAPI; loads the models at startup |
 | Scoring over HTTP | `serving/api/scoring_routes.py` | `answer_score` | Reads the card state, stores nothing |
 | One scoring path for stream and API | `serving/model_router.py` | `score_transaction` | Features, model choice, score, decision |
+| Demo steps and their checks | `scripts/demo_steps.py` | `Demo` | One method per step, `check` ends the demo on a failure |
+| Demo texts | `scripts/demo_script.py` | `load_step_texts` | Reads the table in `docs/demo-guide.md` |
+| Demo settings and data | `scripts/demo_workspace.py` | `create_workspace` | Merged copy of `config/`, own Parquet file |
+| Clean state of the demo | `scripts/demo_stack.py` | `DemoStack.reset` | Empties tables, topics and Redis |
+| Demo traffic | `scripts/demo_stream.py` | `DemoStream.send_day` | Waits for scorer, labels and drift each day |
+| Demo result | `scripts/demo_results.py` | `write_result` | One row per mode in `docs/results.md` |
 | Load test of the stream | `scripts/run_load_test.py` | `limit_backlog` | Pauses the replay at a fixed lag |
 | Latency at a steady load | `scripts/run_load_test.py` | `pace_events` | One due time per event |
 | Several scorers in one group | `scripts/scorer_group.py` | `scaled_scorers` | `docker compose up --scale`, then back to one |

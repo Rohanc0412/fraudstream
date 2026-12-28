@@ -1821,3 +1821,57 @@ rows are applications for a bank account.
   they arrive after 30 days.
 - `score_psi` is not measured. The champion is trained on every row before month 3, so there are no
   fair scores to compare with.
+
+## ADR-0053: The demo runs the normal pipelines in a workspace of its own
+
+### Context
+
+The demo has to show in minutes what takes months of event time: a drift, delayed labels, two
+retrainings and a rollout. It must prove something about the real system, so a copy of the logic
+with easier rules is no option. It also has to run on a machine that holds the developer's own
+models.
+
+### Decision
+
+- The demo starts `drift_pipeline`, `label_pipeline` and `retrain_trigger` unchanged, as processes
+  with another working directory. That directory has a merged copy of `config/` and transactions of
+  its own. The scorer container gets the same config as a mount.
+- **`config/demo.yaml` changes windows, delays and dates, but no limit.** The gate, the drift limits
+  and the health check are the normal ones.
+- The demo has its own registered models, `fraud-scorer-demo` and `fraud-scorer-demo-fast`. It
+  refuses to start when the tables hold decisions of another replay. Only `make demo-reset` deletes
+  those.
+- The replay is in lockstep: the next day is sent when the scorer, the labels and the drift checks
+  have caught up. "10x" means 10 simulated days per minute with `FAST=1`, and 3 on the real data, as
+  far as one scorer can follow. At 10 times real speed, a month would take 3 days.
+- During a rollout, the replay is slower: about 50 events per second with `FAST=1` and 70 on the
+  real data. The first complete run sent 75 on the fast data. In shadow mode the scorer runs both
+  models and got a queue, and a good challenger was rolled back at 50% with a p99 of 207 ms against
+  119 ms.
+- Step 4 accepts `DriftHigh` or `CaptureDrop` and prints which one fired.
+- `FAST=1` replays the fixture in several passes, and adds two copies of each legitimate
+  transaction. The fixture has 1% fraud, and at that rate a good challenger comes close to the limit
+  of the decline rate.
+- `make verify-t30` uses a Compose project of its own. It is part of `make verify-stack`, but not of
+  `make verify-compose`.
+
+### Alternatives considered
+
+- Lower limits in the demo, so that `DriftHigh` fires: it would show an alert that the real system
+  does not raise. `tactic_shift` moves less than 1% of the rows, as
+  [ADR-0046](#adr-0046-retrain-on-the-first-of-three-signals) found.
+- Simulated pipelines inside the demo script: faster, but the demo would then test itself.
+- A replay at a fixed speed: a slow machine gets a backlog, and the result depends on the machine.
+- Deleting the developer's volumes in `make verify-t30`: it would take their trained models away.
+
+### Consequences
+
+- The alert is always about captured fraud, not about drift. The demo guide makes that a talking
+  point.
+- The demo needs the containers to reach the host, so it stops at step 4 on Linux, for the reason in
+  [ADR-0048](#adr-0048-alerts-that-inform-with-limits-checked-against-the-config). CI runs its unit
+  tests only.
+- The dates in `config/demo.yaml` belong to the fixture. A change of the fixture or of the features
+  can change which retraining passes the gate.
+- The fast mode proves the mechanism. Its capture rates come from a small synthetic data set and say
+  nothing about real cards.

@@ -325,6 +325,31 @@ because the shadow step would already stop such a model. The version has the tag
 no other rollout accepts it. The reasons are in
 [ADR-0050](decisions.md#adr-0050-one-path-for-every-rollback-with-a-timeout-in-real-time).
 
+## Scripted demo
+
+`make demo` shows the whole loop in nine steps, from clean traffic to a rollback, and checks the
+expected outcome of each. It has no pipeline code of its own:
+
+```mermaid
+flowchart LR
+  table[Step table in demo-guide.md] --> demo[scripts/run_demo.py]
+  overrides[config/demo.yaml] --> space[Workspace: config and data of the demo]
+  demo --> space
+  space --> pipelines[make drift, make labels, make retrain-trigger]
+  space --> scorer[Scorer container]
+  demo -->|one day at a time| topic[transactions]
+  topic --> scorer
+  demo -->|checks| state[Tables, gauges, Prometheus]
+  pipelines --> state
+  scorer --> state
+```
+
+Every pipeline reads `config/` and `data/` from its working directory. The demo gives them a workspace
+in `data/processed/demo/<mode>/`: a copy of `config/` with the shorter windows from `config/demo.yaml`,
+and transactions of its own. It waits after each simulated day until the scorer, the labels and the
+drift checks have caught up. The reasons are in
+[ADR-0053](decisions.md#adr-0053-the-demo-runs-the-normal-pipelines-in-a-workspace-of-its-own).
+
 ## Alerts
 
 Prometheus checks the rules in `observability/prometheus/alert_rules.yml` every 15 s and sends firing
@@ -455,6 +480,7 @@ minus the offset that the group `fraudstream-scorer` has committed, both from Re
 | Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
 | Local services | `docker-compose.yml` | Built |
 | API | `src/fraudstream/serving/api/` | Health check and `POST /score`; no login yet |
+| Scripted demo | `scripts/run_demo.py`, `scripts/demo_*.py` | Built; runs on the host |
 | Load tests | `scripts/run_load_test.py`, `load_tests/score_endpoint.js` | Built |
 | Kubernetes manifests | `deploy/k8s/` | Built for kind |
 | CI and image builds | `.github/workflows/` | Built |

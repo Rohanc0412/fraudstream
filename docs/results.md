@@ -614,3 +614,22 @@ The false decline rates behind the reasons, from the log of the same run:
 
 With the earlier ceiling of 1% on the rate itself, every month was rejected with `fdr_ceiling`,
 month 4 for that reason only.
+
+## Scripted demo
+
+`make demo` and `make demo FAST=1` replace the row of their mode. Captures are shares of fraud by count.
+The capture after the rollout covers only fraud that the new model decided itself.
+
+- **In `full`, the new model recovers to 67%, not to the 96% from before.** It has
+  seen the new tactic for about a month. The check allows a drop of 20% from its own holdout rate of
+  77%, so its limit is 62%. That is based on 61 frauds.
+- `fast` uses the small synthetic fixture, so its 95% comes from 20 frauds. It shows the mechanism only.
+- In both modes, the gate rejected the first retraining and passed the second. Most of the simulated
+  days are the cooldown between them.
+- On 2026-12-26, `make verify-t30` ran `fast` four times in a row, three on empty volumes and one after
+  `make demo-reset`: 13.1, 13.1, 13.1 and 12.8 minutes. The reset took less than 10 seconds.
+
+| Mode | Date | Alert to 100%, simulated | Alert to 100%, real | Trainings | Capture before | Lowest capture | Capture after | Rollback of the bad model | Whole demo | Machine |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `fast` | 2026-12-26 | 26.9 days | 5.5 min | 2 | 1.00 | 0.02 | 0.95 | `decline_rate` | 12.8 min | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
+| `full` | 2026-12-26 | 40.3 days | 21.3 min | 2 | 0.96 | 0.03 | 0.67 | `decline_rate` | 69.8 min | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
