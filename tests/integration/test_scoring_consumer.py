@@ -105,6 +105,27 @@ def test_one_replayed_day_gives_one_valid_decision_per_message(
     assert {role for _, role in rows} == {"champion"}
 
 
+def test_one_replayed_day_stores_three_reasons_for_each_review_and_decline_only(
+    scorer: Scorer,
+    transactions: pd.DataFrame,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    day = replay_day(scorer, transactions, tmp_path, monkeypatch)
+
+    with create_postgres_connection(scorer.settings) as connection:
+        rows = connection.execute("SELECT decision, reasons, features FROM decisions").fetchall()
+    assert len(rows) == len(day)
+    reason_counts = {(decision == "approve", len(reasons)) for decision, reasons, _ in rows}
+    assert reason_counts == {(True, 0), (False, 3)}
+    for _, reasons, features in rows:
+        sizes = [abs(reason["shap"]) for reason in reasons]
+        assert sizes == sorted(sizes, reverse=True)
+        assert len({reason["feature"] for reason in reasons}) == len(reasons)
+        assert all(reason["value"] == features[reason["feature"]] for reason in reasons)
+        assert all(reason["text"] for reason in reasons)
+
+
 def test_canary_pct_10_on_one_day_sends_a_tenth_to_challenger(
     challenger: str,
     scorer: Scorer,

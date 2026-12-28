@@ -35,6 +35,9 @@ Purpose: map each concept to the file and function that implements it.
 | Rollout controls | `serving/model_router.py` | `RolloutControlsCache` | Reads Redis every 100 events |
 | Shadow mode | `streaming/scoring_consumer.py` | `write_shadow_score` | Challenger's result, in its own table only |
 | Approve, review or decline | `serving/model_router.py` | `decide` | Thresholds of the model that scored |
+| Reasons for a decision | `serving/reason_codes.py` | `ReasonExplainer.explain` | Top 3 absolute SHAP values from `shap.TreeExplainer` |
+| Texts of the reasons | `serving/reason_codes.py` | `load_reason_texts` | Format strings in `config/reason_text.yaml`, each tried at the start |
+| One explainer per live model | `registry/model_loader.py` | `LiveModelWatcher.refresh` | Built in the watcher's thread before the swap |
 | Model hot swap | `registry/model_loader.py` | `LiveModelWatcher` | Polls aliases in a thread, swaps both at once |
 | Scorer metrics | `monitoring/metrics.py` | `serve_scorer_metrics` | Prometheus client over HTTP |
 | Latency histogram | `monitoring/metrics.py` | `observe_decision_latency` | Now minus the header `sent_at` |
@@ -144,6 +147,7 @@ Purpose: map each concept to the file and function that implements it.
 | Demo result | `scripts/demo_results.py` | `write_result` | One row per mode in `docs/results.md` |
 | Load test of the stream | `scripts/run_load_test.py` | `limit_backlog` | Pauses the replay at a fixed lag |
 | Latency at a steady load | `scripts/run_load_test.py` | `pace_events` | One due time per event |
+| Latency check | `scripts/verify/check_latency.py` | `compare_latency` | Latest steady run in `docs/results.md` against the first |
 | Several scorers in one group | `scripts/scorer_group.py` | `scaled_scorers` | `docker compose up --scale`, then back to one |
 | Load test results | `scripts/prometheus_queries.py` | `measure` | The dashboard's queries over the whole run |
 | Repeatable replays | `streaming/transaction_replayer.py` | `assign_new_ids` | New transaction and card IDs per run |

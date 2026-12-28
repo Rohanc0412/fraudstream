@@ -4,10 +4,14 @@ import hashlib
 import random
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import pytest
 from fakeredis import FakeRedis
 
-from fraudstream.exceptions import ConfigurationError
+from fraudstream.data.event_models import TransactionEvent
+from fraudstream.exceptions import ConfigurationError, ModelRegistryError
+from fraudstream.features.feature_engineering import CardState
 from fraudstream.registry.model_loader import LiveModels, LoadedModel
 from fraudstream.serving.model_router import (
     RolloutControls,
@@ -17,14 +21,23 @@ from fraudstream.serving.model_router import (
     pick_model,
     read_rollout_controls,
     route,
+    score_transaction,
     write_rollout_controls,
 )
+from fraudstream.streaming.transaction_replayer import build_events
+from tests.fixtures.fake_explainer import FirstFeaturesExplainer
 
 pytestmark = pytest.mark.unit
 
 OLD = LoadedModel("1", None, decline_threshold=0.5, review_threshold=0.25)
 NEW = LoadedModel("2", None, decline_threshold=0.5, review_threshold=0.25)
 TRANS_NUMS = [f"txn-{number}" for number in range(1_000)]
+
+
+@pytest.fixture
+def event(clean: pd.DataFrame) -> TransactionEvent:
+    """One transaction."""
+    return next(iter(build_events(clean.head(1))))
 
 
 @pytest.fixture(scope="module")
@@ -74,6 +87,40 @@ def test_pick_model_without_challenger_uses_champion() -> None:
 )
 def test_decide_uses_thresholds_of_model(score: float, decision: str) -> None:
     assert decide(score, OLD) == decision
+
+
+class FixedModel:
+    """Booster that gives every row the same score."""
+
+    def __init__(self, fraud_score: float) -> None:
+        """Choose the score."""
+        self._fraud_score = fraud_score
+
+    def predict(self, rows: pd.DataFrame) -> np.ndarray:
+        """Score rows of model inputs."""
+        return np.full(len(rows), self._fraud_score)
+
+
+@pytest.mark.parametrize(
+    ("fraud_score", "reason_count"),
+    [(0.1, 0), (0.3, 3), (0.9, 3)],
+    ids=["approve", "review", "decline"],
+)
+def test_score_transaction_explains_all_but_approvals(
+    event: TransactionEvent, fraud_score: float, reason_count: int
+) -> None:
+    model = OLD._replace(booster=FixedModel(fraud_score), explainer=FirstFeaturesExplainer())
+
+    decision = score_transaction(event, CardState(), LiveModels(model, None), 0)
+
+    assert len(decision.reasons) == reason_count
+
+
+def test_score_transaction_decline_without_explainer_raises(event: TransactionEvent) -> None:
+    model = OLD._replace(booster=FixedModel(0.9))
+
+    with pytest.raises(ModelRegistryError, match="version 1 was loaded without an explainer"):
+        score_transaction(event, CardState(), LiveModels(model, None), 0)
 
 
 def make_client(**stored: str) -> FakeRedis:

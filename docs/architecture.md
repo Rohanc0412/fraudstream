@@ -120,7 +120,7 @@ One process handles one event at a time, in this order:
 ```mermaid
 flowchart LR
     validate --> dedupe[skip if processed] --> state[read card state] --> features[compute features]
-    features --> pick[pick model] --> score --> row[insert decision] --> message[send to decisions]
+    features --> pick[pick model] --> score --> reasons[explain, unless approved] --> row[insert decision] --> message[send to decisions]
     message --> shadow[insert shadow score, if on] --> redis[update state and mark processed] --> clock[advance clock] --> commit[commit offset]
     validate -->|invalid| dlq[send to transactions.dlq] --> commit
     dedupe -->|processed| commit
@@ -137,7 +137,8 @@ is safe to repeat ([ADR-0031](decisions.md)).
 | Challenger fails in shadow mode | Logged and counted in `scoring_errors_total{kind="shadow_scoring"}`; the decision stands and the event has no shadow row |
 | Rollout controls | Read from Redis every 100 scored events (`controls_refresh_events` in `config/rollout.yaml`) and at the first event after a start |
 | Decision | `decline` from `decline_threshold` upwards, `review` from `review_threshold` upwards, else `approve`; both are tags of the model version |
-| New models | A background thread reads the aliases every 30 s (`alias_poll_seconds` in `config/model.yaml`) and swaps the models without a restart |
+| Reasons | For `review` and `decline`, the 3 features with the largest absolute SHAP value, worded by `config/reason_text.yaml`; see [Reasons](#reasons) |
+| New models | A background thread reads the aliases every 30 s (`alias_poll_seconds` in `config/model.yaml`) and swaps the models without a restart. It builds the SHAP explainer of a new model before the swap |
 | Invalid messages | The original key, body and headers go to `transactions.dlq`, with the reason in the header `error` |
 | Invalid and too large | If that does not fit into Kafka's size limit: the first 10,000 bytes, `error` and the headers `source_topic`, `source_partition`, `source_offset` and `source_bytes` |
 | Metrics | Port 8000, path `/metrics`; see [Metrics](#metrics) |
@@ -460,6 +461,7 @@ minus the offset that the group `fraudstream-scorer` has committed, both from Re
 | Drift injectors | `src/fraudstream/simulation/drift_injectors.py` | Built; used by the replayer with `--inject` |
 | Scoring consumer | `src/fraudstream/streaming/scoring_consumer.py` | Built |
 | Model routing | `src/fraudstream/serving/model_router.py` | Built |
+| Reason codes | `src/fraudstream/serving/reason_codes.py`, texts in `config/reason_text.yaml` | Built |
 | Metrics | `src/fraudstream/monitoring/metrics.py` | Built for the scorer and the drift, label and rollout pipelines |
 | Drift detection | `src/fraudstream/monitoring/drift_detector.py` | Built |
 | BAF drift benchmark | `src/fraudstream/monitoring/baf_benchmark.py` | Built; offline |
@@ -589,6 +591,24 @@ A message on `decisions` is a `DecisionEvent` as JSON, with the same fields.
 | `decision` | `approve`, `review` or `decline` |
 | `model_version` | Version of `fraud-scorer` that gave the score |
 | `model_role` | `champion` or `challenger` |
+| `reasons` | The [reasons](#reasons) as a JSON array; empty for an approval and for rows from before migration 0009 |
+
+### Reasons
+
+Each review and decline has exactly 3 reasons, the one with the largest absolute SHAP value first.
+The model that made the decision is the one that is explained. Shadow scores have no reasons.
+
+| Field | Meaning |
+| --- | --- |
+| `feature` | Name of the feature |
+| `value` | Its value, the same as in `features` |
+| `shap` | How far it moved the score, in log-odds. Above 0 it raised the score, below 0 it lowered it |
+| `text` | The same for a person to read, such as `7-day spend 4.2x card average` |
+
+"Card average" is the average amount of one earlier transaction of the card. A text ends in
+`(lowers the risk)` if `shap` is below 0. If the card has no earlier transaction that a feature could
+describe, the text says so instead of comparing with nothing. The reasons for this design are in
+[ADR-0054](decisions.md#adr-0054-three-shap-reasons-for-each-review-and-decline).
 
 ## Shadow scores table
 

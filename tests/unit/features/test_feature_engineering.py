@@ -13,9 +13,11 @@ from fraudstream.exceptions import DataValidationError
 from fraudstream.features.feature_engineering import (
     FEATURE_NAMES,
     CardState,
+    compute_card_average,
     compute_features,
     compute_haversine_km,
     compute_raw_features,
+    has_prior_events,
     select_model_inputs,
     update_state,
 )
@@ -240,6 +242,32 @@ def test_compute_features_fixture_card_matches_search_of_all_prior_rows(
             amounts = prior.loc[prior["ts"] >= event["ts"] - pd.Timedelta(seconds=seconds), "amt"]
             assert features[f"cnt_{window}"] == len(amounts)
             assert features[f"sum_amt_{window}"] == pytest.approx(amounts.sum())
+
+
+@pytest.mark.unit
+def test_compute_card_average_recovers_mean_of_earlier_amounts() -> None:
+    state = create_state((HOUR, 10.0), (60, 30.0))
+
+    features = compute_features(create_event(amt=5.0), state)
+
+    assert compute_card_average(features) == pytest.approx(20.0)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("sum_amt_1h", False), ("max_amt_24h", True), ("cnt_7d", True), ("secs_since_last", True)],
+)
+def test_has_prior_events_checks_the_window_of_the_feature(name: str, expected: bool) -> None:
+    features = compute_features(create_event(), create_state((2 * HOUR, 10.0)))
+
+    assert has_prior_events(name, features) is expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["cnt_7d", "secs_since_last", "amt_to_card_avg"])
+def test_has_prior_events_new_card_is_false(name: str) -> None:
+    assert not has_prior_events(name, compute_features(create_event(), CardState()))
 
 
 @pytest.mark.unit

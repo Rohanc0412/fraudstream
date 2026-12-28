@@ -31,7 +31,12 @@ from scripts.run_load_test import (
 pytestmark = pytest.mark.unit
 
 CONFIG = LoadTestConfig(
-    max_lag=10, settled_lag=100, settle_seconds=60, steady_rate=100, scale_out_scorers=3
+    max_lag=10,
+    settled_lag=100,
+    settle_seconds=60,
+    steady_rate=100,
+    scale_out_scorers=3,
+    max_p99_increase=0.2,
 )
 
 
@@ -81,6 +86,7 @@ def test_load_config_reads_repository_file() -> None:
     assert config.max_lag > config.settled_lag
     assert config.steady_rate > 0
     assert 1 < config.scale_out_scorers <= TRANSACTIONS.partitions
+    assert 0 < config.max_p99_increase < 1
 
 
 def test_repeat_transactions_second_pass_has_new_ids(clean: pd.DataFrame) -> None:

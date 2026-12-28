@@ -174,6 +174,26 @@ def test_refresh_moved_aliases_swaps_both_models(
 
 
 @pytest.mark.unit
+def test_refresh_moved_alias_builds_an_explainer_for_the_new_model(
+    registered: Registered, watcher: LiveModelWatcher, aliases: ModelAliases
+) -> None:
+    before = watcher.models.champion
+    aliases.promote("2")
+
+    watcher.refresh()
+
+    champion = watcher.models.champion
+    assert champion.explainer is not None
+    assert champion.explainer is not before.explainer
+    assert len(champion.explainer.explain(registered.rows.iloc[0].to_dict())) == 3
+
+
+@pytest.mark.unit
+def test_load_alias_builds_no_explainer(registered: Registered) -> None:
+    assert load_alias(registered.client, MODEL_NAME, CHAMPION).explainer is None
+
+
+@pytest.mark.unit
 def test_refresh_broken_challenger_still_swaps_champion(
     watcher: LiveModelWatcher, aliases: ModelAliases
 ) -> None:

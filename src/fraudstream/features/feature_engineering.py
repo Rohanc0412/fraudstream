@@ -9,6 +9,7 @@ transaction never counts itself. Each card's transactions must come in event-tim
 """
 
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Self
@@ -123,6 +124,35 @@ def compute_features(txn: dict[str, Any], state: CardState) -> dict[str, float |
     features["category"] = txn["category"]
     features["amt"] = amt
     return features
+
+
+def has_prior_events(name: str, features: Mapping[str, float | str]) -> bool:
+    """Tell whether any earlier transaction is behind the value of a feature.
+
+    Args:
+        name: One of FEATURE_NAMES.
+        features: Output of compute_features.
+
+    Returns:
+        For a feature over a window, whether the card has a transaction in that window; for any
+        other, whether the card has one at all.
+    """
+    for window in WINDOWS:
+        if name.endswith(f"_{window}"):
+            return features[f"cnt_{window}"] != 0
+    return features["secs_since_last"] != NO_PRIOR_EVENT
+
+
+def compute_card_average(features: Mapping[str, float | str]) -> float:
+    """Recover the average amount that amt_to_card_avg was computed with.
+
+    Args:
+        features: Output of compute_features.
+
+    Returns:
+        Average amount of the card's earlier transactions; the amount itself if there are none.
+    """
+    return float(features["amt"]) / float(features["amt_to_card_avg"])
 
 
 # Any: see compute_features.

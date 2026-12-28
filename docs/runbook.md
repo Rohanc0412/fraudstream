@@ -56,6 +56,8 @@ Run `make help` for the full list.
 | `make load-test MODE=scale-out` | The capacity of 3 scorers; one is left afterwards |
 | `make load-test-api` | Load `POST /score` with k6 for 1 minute |
 | `make verify-t21` | Check `POST /score`, a 1-minute load test per mode and the k6 script |
+| `make verify-t31` | Check the reasons on a one-day replay; needs `make up` |
+| `make verify-t31-latency` | Check that the latest steady p99 in `docs/results.md` is at most 20% above the first; by hand only, after `make load-test MODE=steady` |
 | `make train-baseline` | Train the baseline and log it to the MLflow server |
 | `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
 | `make train` | Tune, train, register and gate a model; `--trials` sets the number of trials |
@@ -407,6 +409,10 @@ The services listen on 127.0.0.1 only.
 | `UndefinedTable`: `retrain_triggers` | Migration 0006 has not run | Run `make migrate` |
 | `UndefinedTable`: `rollout_events` | Migration 0007 has not run | Run `make migrate` |
 | `UndefinedColumn`: `reason` of `rollout_events` | Migration 0008 has not run | Run `make migrate` |
+| `UndefinedColumn`: `reasons` of `decisions` | Migration 0009 has not run | Run `make migrate` |
+| `ConfigurationError` naming `reason_text.yaml` | A feature without a text, or an invalid text | Fix `config/reason_text.yaml` |
+| `LoadTestError`: no second steady run | The docs have no run from this machine to compare | Run `make load-test MODE=steady` |
+| `the scorer has become too slow` | The latest steady p99 is more than 20% above the first | Stop other programs and measure again; else find the slow step |
 | Rollout has the result `failed` | See `problems` in its `metrics` | Look the problem up in [Architecture](architecture.md#rollout-pipeline) |
 | Rollout fails with `p99_latency` or `error_rate`, and the value is null | Prometheus has too few scrapes of the step | Replay more slowly, check the target `scorer` |
 | Rollout fails with `p99_latency`, and both values are set | The challenger is slower than both latency limits allow | Compare the two p99s in `metrics`; if both models are slow, look at the consumer lag |
@@ -473,7 +479,7 @@ messages.
 
 If `make audit-packages` names a fixed version, run `uv lock --upgrade-package <package>`. If
 there is none and the code cannot reach the problem, add the ID to `IGNORED_VULNERABILITIES` in the
-`Makefile` and the reason to ADR-0038.
+`Makefile` and the reason to `docs/decisions.md`. CVE-2026-92786 is explained in ADR-0054.
 
 Windows Smart App Control can block an unsigned file inside a Python package. On 2026-12-22 it
 blocked `_pairwise_fast` in scikit-learn 1.10.0, so the project pins 1.8.0. If you see the error, run

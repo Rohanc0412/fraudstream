@@ -19,7 +19,8 @@ KAGGLE := uv run kaggle
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
 	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26 verify-t27 \
-	verify-t28 verify-t28-stack verify-t29 verify-t30 demo demo-reset demo-open
+	verify-t28 verify-t28-stack verify-t29 verify-t30 verify-t31 \
+	verify-t31-latency demo demo-reset demo-open
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -56,10 +57,11 @@ lint-dockerfiles: ## Check every Dockerfile with hadolint (needs Docker)
 scan-secrets: ## Search every commit for secrets with gitleaks
 	uv run pre-commit run gitleaks-history --hook-stage manual --all-files
 
-# Without a fixed release on 2026-12-24, and not reachable from this code (ADR-0038). Remove an entry
-# as soon as there is one.
-# CVE-2026-92786: LightGBM computes SHAP values for a manipulated model file.
-# CVE-2026-137940: Pillow, used by Matplotlib, divides the pixels of a manipulated image.
+# Without a fixed release when last checked. Remove an entry as soon as there is one.
+# CVE-2026-92786: LightGBM computes SHAP values for a manipulated model file. The scorer computes SHAP
+# values, but only for models from our own registry (ADR-0054, checked on 2026-12-27).
+# CVE-2026-137940: Pillow, used by Matplotlib, divides the pixels of a manipulated image. This code
+# opens no images (ADR-0038, checked on 2026-12-24).
 IGNORED_VULNERABILITIES := CVE-2026-92786 CVE-2026-137940
 audit-packages: ## Search the installed Python packages for known vulnerabilities
 	uv run pip-audit --skip-editable $(addprefix --ignore-vuln ,$(IGNORED_VULNERABILITIES))
@@ -195,7 +197,7 @@ verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify
 
 verify-stack: verify-compose verify-t19 verify-t30 ## Run every check that needs running services
 
-verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 verify-t27 verify-t28-stack ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
+verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 verify-t27 verify-t28-stack verify-t31 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -364,3 +366,15 @@ verify-t30: ## Verify the demo: its texts, three fast runs on new services, a re
 		tests/unit/scripts/test_run_demo.py
 	$(MAKE) --no-print-directory demo PRESENTER=1 DRY_RUN=1
 	uv run pytest -q -s -m e2e tests/e2e/test_demo.py
+
+verify-t31: ## Verify the reason codes on a one-day replay (needs make up)
+	uv run pytest -q tests/unit/serving/test_reason_codes.py tests/unit/serving/test_model_router.py \
+		tests/unit/registry/test_model_loader.py
+	docker compose build scorer
+	uv run pytest -q -m integration tests/integration/test_scoring_consumer.py -k reasons
+
+# Run by hand, like the load tests: the result depends on what else the machine is doing. It measures
+# nothing itself, so run `make load-test MODE=steady` first.
+verify-t31-latency: ## Compare the latest steady p99 in docs/results.md with the first (not part of verify)
+	uv run pytest -q tests/unit/scripts/verify/test_check_latency.py
+	uv run python -m scripts.verify.check_latency

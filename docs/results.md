@@ -322,9 +322,14 @@ peak can be missed. Recovery is the time from the end of the replay until the la
 | 2026-12-24 | capacity | 1 | 1000 waiting | `sparkov`, `replay` | 600 s | 1 | 159 | 6.25 s | 7.50 s | 998 | 5.4 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
 | 2026-12-24 | steady | 1 | 100 per second | `sparkov`, `replay` | 600 s | 1 | 100 | 18 ms | 43 ms | 2 | 0.0 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
 | 2026-12-24 | scale-out | 3 | 1000 waiting | `sparkov`, `replay` | 600 s | 1 | 422 | 392 ms | 7.42 s | 994 | 5.4 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
+| 2026-12-27 | steady | 1 | 100 per second | `sparkov`, `replay` | 600 s | 3 | 100 | 25 ms | 8.79 s | 795 | 0.0 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
 
-At the steady load, the median is 18 ms and the p99 is 43 ms. No scrape saw more than 2 waiting
-events, so almost no time is spent in the queue. The p99 of single minutes was between 30 and 49 ms.
+Two other projects were running on the machine during the steady run of 2026-12-27.
+Re-measure on a quiet machine with `make load-test MODE=steady` then `make verify-t31-latency`.
+
+In the steady run of 2026-12-24, the median is 18 ms and the p99 is 43 ms. No scrape saw more than 2
+waiting events, so almost no time is spent in the queue. The p99 of single minutes was between 30
+and 49 ms.
 
 Three scorers sustained 422 events per second, 2.65 times the 159 of one. Two things keep it below 3:
 
@@ -334,8 +339,37 @@ Three scorers sustained 422 events per second, 2.65 times the 159 of one. Two th
   average about 860 of the 1,000 waiting events were its own. The other two kept up with their share
   (136 and 137 per second). Hence the median of 392 ms next to a p99 of 7.42 s.
 
-An earlier steady run on the same day is not in the table. Another program used about 30 of the 32
+An earlier steady run on 2026-12-24 is not in the table. Another program used about 30 of the 32
 threads, and the scorer handled only about 45 events per second.
+
+## Reason codes
+
+Measured on 2026-12-27 on the same machine, but **on battery power**, with a kind cluster and the
+containers of another project running. Model with 1,406 trees, one thread, in the scorer container.
+
+| Measurement | Value |
+| --- | --- |
+| Score one transaction, median and p99 of 300 | 3.6 ms, 8.0 ms |
+| Explain it, median and p99 of 300 | 7.1 ms, 15.1 ms |
+| Build the explainer of a model | 0.58 s |
+| Peak memory of the process, before and after building it | 313 MiB, 382 MiB |
+| Reviews and declines among 525,661 stored decisions | 0.57% |
+
+Steady runs of 60 s with the scorer from before this change and the new one, in the order they ran:
+
+| Rate | p99 before | p99 with reasons |
+| --- | --- | --- |
+| 50 per second | 38 ms | 40 ms |
+| 100 per second | | 29.55 s |
+| 100 per second | 64 ms | 201 ms |
+| 100 per second | 219 ms | 90 ms |
+
+The old scorer alone varied between 64 and 219 ms at 100 per second. In a run of 600 s it fell behind
+and reached 29.81 s. CPU time per event was about equal: 6.8 ms before, 6.3 and 7.1 ms after.
+
+The p99 at the steady load of 100 per second is still to be measured on a quiet machine. The run in
+the [load test](#load-test) table reached 8.79 s, far above the limit of 51.6 ms (20% above the 43 ms
+of 2026-12-24), so `make verify-t31-latency` fails until there is a better run.
 
 ## Drift detection
 

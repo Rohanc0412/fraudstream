@@ -30,7 +30,8 @@ curl http://127.0.0.1:8002/score --header 'Content-Type: application/json' --dat
 ```
 
 The answer has the fields of the [decisions table](architecture.md#decisions-table): `trans_num`,
-`ts`, `features`, `score`, `decision`, `model_version` and `model_role`. A card that Redis does not
+`ts`, `features`, `score`, `decision`, `model_version`, `model_role` and
+[`reasons`](architecture.md#reasons). A card that Redis does not
 know is scored as a card without earlier transactions.
 
 ## Console endpoints

@@ -1,0 +1,50 @@
+# Texts of the reason codes stored with each review and decline, one entry per model feature.
+# A text can use:
+#   {value}    the feature itself
+#   {averages} the feature divided by the average amount of the card's earlier transactions
+#   {hours}    the feature converted from seconds to hours
+# Added to a text if the feature made the score lower instead of higher.
+lowers_risk: " (lowers the risk)"
+features:
+  # text: used normally; if_none: used if there is no earlier transaction that the feature describes
+  cnt_1h: # Number of earlier transactions of the card in 1 hour
+    text: "Transactions in the last hour: {value:.0f}"
+    if_none: "No other transaction in the last hour"
+  sum_amt_1h: # Their total amount
+    text: "1-hour spend {averages:.1f}x card average"
+    if_none: "No other spend in the last hour"
+  max_amt_1h: # Their largest amount
+    text: "Largest amount in the last hour ${value:,.2f}"
+    if_none: "No earlier amount in the last hour"
+  cnt_24h: # The same three for 24 hours
+    text: "Transactions in the last 24 hours: {value:.0f}"
+    if_none: "No other transaction in the last 24 hours"
+  sum_amt_24h:
+    text: "24-hour spend {averages:.1f}x card average"
+    if_none: "No other spend in the last 24 hours"
+  max_amt_24h:
+    text: "Largest amount in the last 24 hours ${value:,.2f}"
+    if_none: "No earlier amount in the last 24 hours"
+  cnt_7d: # The same three for 7 days
+    text: "Transactions in the last 7 days: {value:.0f}"
+    if_none: "No other transaction in the last 7 days"
+  sum_amt_7d:
+    text: "7-day spend {averages:.1f}x card average"
+    if_none: "No other spend in the last 7 days"
+  max_amt_7d:
+    text: "Largest amount in the last 7 days ${value:,.2f}"
+    if_none: "No earlier amount in the last 7 days"
+  secs_since_last: # Seconds since the card's previous transaction
+    text: "{hours:.1f} hours since the last transaction"
+    if_none: "First transaction of the card"
+  amt_to_card_avg: # Amount divided by the card's average
+    text: "Amount {value:.1f}x card average"
+    if_none: "No earlier amount to compare with"
+  dist_km: # Distance between the cardholder's home and the merchant
+    text: "Merchant {value:,.0f} km from home"
+  hour: # Hour of the day in UTC
+    text: "Time of day {value:02.0f}:00 to {value:02.0f}:59 UTC"
+  category: # Merchant category, as in config/categories.yaml
+    text: "Merchant category {value}"
+  amt: # Amount of the transaction
+    text: "Amount ${value:,.2f}"

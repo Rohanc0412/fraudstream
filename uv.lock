@@ -953,6 +953,7 @@ api = [
     { name = "pydantic-settings" },
     { name = "pyyaml" },
     { name = "redis" },
+    { name = "shap" },
     { name = "uvicorn" },
 ]
 dev = [
@@ -986,6 +987,7 @@ scorer = [
     { name = "pydantic-settings" },
     { name = "pyyaml" },
     { name = "redis" },
+    { name = "shap" },
 ]
 scoring = [
     { name = "lightgbm" },
@@ -997,6 +999,7 @@ scoring = [
     { name = "pydantic-settings" },
     { name = "pyyaml" },
     { name = "redis" },
+    { name = "shap" },
 ]
 
 [package.metadata]
@@ -1034,6 +1037,7 @@ api = [
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pyyaml", specifier = ">=6.0.5" },
     { name = "redis", specifier = ">=8.2.1" },
+    { name = "shap", specifier = ">=0.54.1" },
     { name = "uvicorn", specifier = ">=0.58.0" },
 ]
 dev = [
@@ -1067,6 +1071,7 @@ scorer = [
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pyyaml", specifier = ">=6.0.5" },
     { name = "redis", specifier = ">=8.2.1" },
+    { name = "shap", specifier = ">=0.54.1" },
 ]
 scoring = [
     { name = "lightgbm", specifier = ">=4.7.0" },
@@ -1078,6 +1083,7 @@ scoring = [
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pyyaml", specifier = ">=6.0.5" },
     { name = "redis", specifier = ">=8.2.1" },
+    { name = "shap", specifier = ">=0.54.1" },
 ]
 
 [[package]]

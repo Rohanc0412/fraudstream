@@ -73,12 +73,13 @@ MAX_REASON_LENGTH = 500
 SHORTENED_BYTES = 10_000
 
 INSERT_DECISION = """
-    INSERT INTO decisions (trans_num, ts, features, score, decision, model_version, model_role)
-    VALUES (%s, %s, %s, %s, %s, %s, %s)
+    INSERT INTO decisions
+        (trans_num, ts, features, score, decision, model_version, model_role, reasons)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
     ON CONFLICT (trans_num) DO NOTHING
 """
 SELECT_DECISION = """
-    SELECT trans_num, ts, features, score, decision, model_version, model_role
+    SELECT trans_num, ts, features, score, decision, model_version, model_role, reasons
     FROM decisions
     WHERE trans_num = %s
 """
@@ -108,6 +109,7 @@ def write_decision(connection: psycopg.Connection, decision: DecisionEvent) -> D
         decision.decision,
         decision.model_version,
         decision.model_role,
+        Jsonb([reason.model_dump() for reason in decision.reasons]),
     )
     with connection.transaction(), connection.cursor(row_factory=dict_row) as cursor:
         cursor.execute(INSERT_DECISION, values)
