@@ -90,6 +90,27 @@ INSERT_SHADOW_SCORE = """
 """
 
 
+def make_decision_row(decision: DecisionEvent) -> tuple[object, ...]:
+    """Convert a decision to the values of INSERT_DECISION, in the order of its columns.
+
+    Args:
+        decision: Decision to store.
+
+    Returns:
+        One value per column.
+    """
+    return (
+        decision.trans_num,
+        decision.ts,
+        Jsonb(decision.features),
+        decision.score,
+        decision.decision,
+        decision.model_version,
+        decision.model_role,
+        Jsonb([reason.model_dump() for reason in decision.reasons]),
+    )
+
+
 def write_decision(connection: psycopg.Connection, decision: DecisionEvent) -> DecisionEvent:
     """Store a decision durably, unless the transaction already has one.
 
@@ -101,18 +122,8 @@ def write_decision(connection: psycopg.Connection, decision: DecisionEvent) -> D
         The decision that is in the table. After a crash it can be an earlier one, made by a model
         that has since been replaced.
     """
-    values = (
-        decision.trans_num,
-        decision.ts,
-        Jsonb(decision.features),
-        decision.score,
-        decision.decision,
-        decision.model_version,
-        decision.model_role,
-        Jsonb([reason.model_dump() for reason in decision.reasons]),
-    )
     with connection.transaction(), connection.cursor(row_factory=dict_row) as cursor:
-        cursor.execute(INSERT_DECISION, values)
+        cursor.execute(INSERT_DECISION, make_decision_row(decision))
         if cursor.rowcount == 1:
             return decision
         row = cursor.execute(SELECT_DECISION, (decision.trans_num,)).fetchone()

@@ -16,9 +16,9 @@ import pytest
 import yaml
 from mlflow import MlflowClient
 from prefect.testing.utilities import prefect_test_harness
-from psycopg.types.json import Jsonb
 
 from fraudstream.clients.postgres import apply_migrations, create_postgres_connection
+from fraudstream.data.event_models import DecisionEvent
 from fraudstream.data.time_split import RecentWindow
 from fraudstream.features.batch_feature_builder import compute_feature_table
 from fraudstream.features.feature_engineering import FEATURE_NAMES, select_model_inputs
@@ -42,7 +42,6 @@ from fraudstream.simulation.drift_injectors import (
     inject_rows,
     load_injection_config,
 )
-from fraudstream.streaming.scoring_consumer import INSERT_DECISION
 from fraudstream.streaming.transaction_replayer import load_label_delay, write_labels
 from fraudstream.training.thresholds import capture_rate
 from fraudstream.training.train_baseline import fit_model
@@ -56,6 +55,7 @@ from tests.fixtures.isolated_prometheus import (
     start_prometheus,
 )
 from tests.fixtures.isolated_scorer import wait_until
+from tests.fixtures.stored_decisions import insert_decisions
 
 pytestmark = pytest.mark.integration
 
@@ -132,7 +132,15 @@ def store_decisions(
 ) -> None:
     """Store what the scorer would decide."""
     decisions = [
-        (trans_num, ts, Jsonb(features), points, decide(points, model), model.version, "champion")
+        DecisionEvent(
+            trans_num=trans_num,
+            ts=ts,
+            features=features,
+            score=points,
+            decision=decide(points, model),
+            model_version=model.version,
+            model_role="champion",
+        )
         for trans_num, ts, features, points in zip(
             table["trans_num"],
             table["ts"],
@@ -141,8 +149,7 @@ def store_decisions(
             strict=True,
         )
     ]
-    with connection.transaction(), connection.cursor() as cursor:
-        cursor.executemany(INSERT_DECISION, decisions)
+    insert_decisions(connection, decisions)
 
 
 @pytest.fixture

@@ -22,7 +22,11 @@ from fraudstream.registry.model_loader import LiveModels, LoadedModel
 from fraudstream.serving.model_router import RolloutControlsCache
 from fraudstream.sim_clock import SimClock
 from fraudstream.streaming import scoring_consumer
-from fraudstream.streaming.scoring_consumer import ScoringConsumer
+from fraudstream.streaming.scoring_consumer import (
+    INSERT_DECISION,
+    ScoringConsumer,
+    make_decision_row,
+)
 from fraudstream.streaming.transaction_replayer import build_events
 from tests.fixtures.fake_explainer import FirstFeaturesExplainer
 
@@ -34,6 +38,15 @@ EVENT_COUNT = 60
 def read_metric(name: str, **labels: str) -> float:
     """Read a metric of this process; one without a value yet counts as 0."""
     return REGISTRY.get_sample_value(name, labels) or 0.0
+
+
+def test_make_decision_row_has_one_value_per_column_of_insert() -> None:
+    fields = {"score": 0.5, "decision": "approve", "model_version": "1", "model_role": "champion"}
+    decision = DecisionEvent(trans_num="t1", ts="2019-01-01T00:00:00Z", features={}, **fields)
+
+    row = make_decision_row(decision)
+
+    assert len(row) == INSERT_DECISION.count("%s") == len(DecisionEvent.model_fields)
 
 
 class CrashError(Exception):

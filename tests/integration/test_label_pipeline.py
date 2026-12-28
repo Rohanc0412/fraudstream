@@ -9,9 +9,9 @@ import pandas as pd
 import psycopg
 import pytest
 from prefect.testing.utilities import prefect_test_harness
-from psycopg.types.json import Jsonb
 
 from fraudstream.clients.postgres import apply_migrations, create_postgres_connection
+from fraudstream.data.event_models import DecisionEvent
 from fraudstream.monitoring.label_join import (
     LivePerformance,
     compute_live_performance,
@@ -26,8 +26,8 @@ from fraudstream.registry.model_loader import LoadedModel
 from fraudstream.serving.model_router import decide
 from fraudstream.settings import Settings
 from fraudstream.sim_clock import SimClock
-from fraudstream.streaming.scoring_consumer import INSERT_DECISION
 from fraudstream.streaming.transaction_replayer import load_label_delay, write_labels
+from tests.fixtures.stored_decisions import insert_decisions
 
 pytestmark = pytest.mark.integration
 
@@ -75,21 +75,19 @@ def store_decisions(
     thresholds = LoadedModel("1", Mock(), decline_threshold=0.5, review_threshold=0.1)
     columns = ["trans_num", "ts", "amt", "is_fraud"]
     decisions = [
-        (
-            trans_num,
-            ts,
-            Jsonb({"amt": amt}),
-            score,
-            decide(score, thresholds),
-            "1",
-            "champion",
-            Jsonb([]),
+        DecisionEvent(
+            trans_num=trans_num,
+            ts=ts,
+            features={"amt": amt},
+            score=score,
+            decision=decide(score, thresholds),
+            model_version="1",
+            model_role="champion",
         )
         for trans_num, ts, amt, is_fraud in transactions[columns].itertuples(index=False, name=None)
         for score in (model(bool(is_fraud)),)
     ]
-    with connection.transaction(), connection.cursor() as cursor:
-        cursor.executemany(INSERT_DECISION, decisions)
+    insert_decisions(connection, decisions)
 
 
 def measure(connection: psycopg.Connection, now: datetime) -> LivePerformance:

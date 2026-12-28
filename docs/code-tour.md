@@ -68,6 +68,7 @@ Purpose: map each concept to the file and function that implements it.
 | Online/offline parity | `tests/parity/test_feature_parity.py` | `assert_parity` | Logged features against the batch builder's |
 | Proof that parity can fail | `tests/parity/test_feature_parity.py` | `test_scorer_with_shorter_window_*` | Wrong 1h window in the container only |
 | Isolated scorer for tests | `tests/fixtures/isolated_scorer.py` | `start_scorer` | Own topics, schema, cards and model |
+| Stored decisions for tests | `tests/fixtures/stored_decisions.py` | `insert_decisions` | The scorer's own insert and row, in one batch |
 | Distance to merchant | `features/feature_engineering.py` | `compute_haversine_km` | Haversine formula |
 | Model inputs | `features/feature_engineering.py` | `select_model_inputs` | Fixed column order and category levels |
 | Training pipeline | `pipelines/training_pipeline.py` | `training_pipeline` | Prefect flow of eight tasks |
