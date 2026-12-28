@@ -19,7 +19,7 @@ KAGGLE := uv run kaggle
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
 	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26 verify-t27 \
-	verify-t28 verify-t28-stack verify-t29
+	verify-t28 verify-t28-stack verify-t29 verify-t30 demo demo-reset demo-open
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -85,8 +85,10 @@ docs-serve: ## Serve the docs locally with live reload
 up: ## Start the local services and wait until all are healthy
 	docker compose up -d --wait
 
-down: ## Stop the local services and keep their data
-	docker compose --profile scorer --profile api down
+# `make down -v` cannot work: Make takes -v for itself and only prints its version.
+VOLUMES :=
+down: ## Stop the local services and keep their data; VOLUMES=1 deletes the data too
+	docker compose --profile scorer --profile api down $(if $(VOLUMES),--volumes)
 
 topics: ## Create the Kafka topics that do not exist yet (needs make up)
 	uv run python -m fraudstream.streaming.topics
@@ -113,6 +115,19 @@ rollout: ## Roll out the current challenger by hand (needs make scorer and a run
 force-bad-challenger: export PYTHONUTF8 := 1
 force-bad-challenger: ## Demo: roll out a bad model that is rolled back at 10% (needs make scorer and a running replay)
 	uv run python -m fraudstream.simulation.bad_challenger --config config/demo.yaml
+
+FAST :=
+PRESENTER :=
+DRY_RUN :=
+demo: ## Show drift, retraining, rollout and rollback; FAST=1, PRESENTER=1 and DRY_RUN=1 (needs make up)
+	uv run python -m scripts.run_demo $(if $(FAST),--fast) $(if $(PRESENTER),--presenter) \
+		$(if $(DRY_RUN),--dry-run)
+
+demo-reset: ## Restore the clean state of the demo; deletes every decision, label and card state
+	uv run python -m scripts.run_demo --reset
+
+demo-open: ## Open the console, Grafana, MLflow and Prefect in the browser
+	uv run python -m scripts.run_demo --open
 
 # MLflow prints an emoji, as in the training targets below.
 retrain-trigger: export PYTHONUTF8 := 1
@@ -178,7 +193,7 @@ baf-benchmark: ## Compare the champion with monthly retrainings on BAF, in docs/
 
 verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 verify-t25 verify-t28 verify-t29 ## Run every check that needs no running services
 
-verify-stack: verify-compose verify-t19 ## Run every check that needs running services
+verify-stack: verify-compose verify-t19 verify-t30 ## Run every check that needs running services
 
 verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 verify-t27 verify-t28-stack ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
 
@@ -340,3 +355,12 @@ verify-t28-stack: ## Verify the rollback of a bad and of a crashing challenger o
 verify-t29: ## Verify the BAF drift benchmark on the synthetic fixture
 	uv run pytest -q tests/unit/monitoring/test_baf_benchmark.py \
 		tests/unit/fixtures/test_generate_baf_fixture.py
+
+# The three starts on empty volumes happen in a Compose project of their own, so nobody loses a model.
+verify-t30: ## Verify the demo: its texts, three fast runs on new services, a reset; about 1 hour
+	uv run pytest -q tests/unit/scripts/test_demo_script.py tests/unit/scripts/test_demo_results.py \
+		tests/unit/scripts/test_demo_workspace.py tests/unit/scripts/test_demo_stream.py \
+		tests/unit/scripts/test_demo_stack.py tests/unit/scripts/test_demo_steps.py \
+		tests/unit/scripts/test_run_demo.py
+	$(MAKE) --no-print-directory demo PRESENTER=1 DRY_RUN=1
+	uv run pytest -q -s -m e2e tests/e2e/test_demo.py

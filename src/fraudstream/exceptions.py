@@ -28,6 +28,10 @@ class LoadTestError(FraudStreamError):
     """Raised when a load test cannot start, or the system does not recover from it in time."""
 
 
+class DemoError(FraudStreamError):
+    """Raised when a step of the scripted demo does not have its expected outcome."""
+
+
 class EventDeliveryError(FraudStreamError):
     """Raised when Kafka does not accept a message."""
 

@@ -6,3 +6,58 @@ forced_challenger:
   # Factor on the champion's odds of fraud, as from training with class weights. Without it, the
   # version would decline hardly more than the champion, whose own threshold is close to 0.05.
   odds_factor: 100
+# The scripted demo, scripts/run_demo.py. It runs the normal pipelines in a folder of their own, with
+# a copy of config/ in which the values under overrides are replaced.
+console_url: null # Address that `make demo-open` opens for the console; null while there is no console
+alert_wait_seconds: 120 # Longest wait for Prometheus to scrape a value and to evaluate the alerts
+modes:
+  # The real data with the normal windows. Takes more than an hour.
+  full:
+    model_name: fraud-scorer-demo # Registered model of this mode, apart from the one of `make train`
+    first_day: 2020-07-01 # First simulated day of the stream
+    inject_start: 2020-08-01 # First day of tactic_shift; the days before it are the clean month
+    last_day: 2020-11-24 # The demo has failed if it gets here; the natural drift of December follows
+    days_per_minute: 3 # Speed of the replay; about what one scorer sustains with 2,800 events a day
+    # Speed during a rollout, about 70 events per second. In shadow mode the scorer runs both models and
+    # sustains less. With a queue, the p99 latencies compare waiting times and not the models.
+    rollout_days_per_minute: 1.5
+    min_recovery_fraud: 50 # Labelled frauds that the new model must have decided to be judged
+    passes: 1 # Times that the source data is repeated, one after the other
+    legitimate_copies: 0 # Copies of the legitimate traffic, with cards of their own
+    overrides:
+      model:
+        registered_model_name: fraud-scorer-demo # The same name as model_name above
+        tuning: { n_trials: 10 } # Trials per training; the 30 of `make train` take three times as long
+      rollout:
+        steps: { stall_timeout_seconds: 3600 } # A presenter may talk during a canary
+  # The test fixture with short windows. Only durations differ from the full mode, never a limit.
+  fast:
+    model_name: fraud-scorer-demo-fast # Registered model of this mode
+    first_day: 2019-03-08 # First simulated day of the stream
+    inject_start: 2019-03-23 # First day of tactic_shift
+    last_day: 2019-06-20 # The demo has failed if it gets here; the data ends soon after
+    days_per_minute: 10 # Speed of the replay
+    rollout_days_per_minute: 3 # About 50 events per second, for the same reason; 60 s per step
+    min_recovery_fraud: 20 # Labelled frauds that the new model must have decided to be judged
+    passes: 3 # The fixture has 60 days
+    legitimate_copies: 2 # Lowers the fraud rate from 1% to 0.33%, close to that of the real data
+    overrides:
+      model:
+        registered_model_name: fraud-scorer-demo-fast # The same name as model_name above
+        alias_poll_seconds: 5 # Seconds between two looks of the scorer at the aliases
+        tuning: { n_trials: 3 } # Trials per training
+        retraining: { window_months: 1, val_days: 6, holdout_days: 6 } # Data of a retraining
+      monitoring:
+        labels: { delay_days: 3 } # Days until a label may be used
+        live_performance: { window_days: 18, poll_seconds: 0.3 } # Has 50 frauds or more
+        drift: { poll_seconds: 0.3 } # Seconds between two looks at the decisions table
+        retrain_trigger: { cooldown_days: 17, poll_seconds: 0.3 } # Days until the next trigger
+      rollout:
+        steps: { poll_seconds: 1, stall_timeout_seconds: 3600 } # The days per step stay the same
+      split: # First day of each split
+        profiles:
+          sparkov: # The profile that a retraining uses
+            train: 2019-01-01 # 36 days
+            val: 2019-02-06 # 12 days
+            holdout: 2019-02-18 # 18 days
+            replay: 2019-03-08 # The rest
