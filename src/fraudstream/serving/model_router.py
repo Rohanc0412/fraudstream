@@ -16,7 +16,7 @@ import yaml
 from redis import Redis
 
 from fraudstream.data.event_models import Decision, DecisionEvent, ModelRole, TransactionEvent
-from fraudstream.exceptions import ConfigurationError
+from fraudstream.exceptions import ConfigurationError, ModelRegistryError
 from fraudstream.features.feature_engineering import CardState, compute_features
 from fraudstream.registry.model_aliases import CHALLENGER, CHAMPION
 from fraudstream.registry.model_loader import LiveModels, LoadedModel, score
@@ -189,7 +189,7 @@ def make_decision(
         model: Model to score with.
 
     Returns:
-        The decision, not stored yet.
+        The decision without reasons, not stored yet.
     """
     fraud_score = float(score(model.booster, pd.DataFrame([features]))[0])
     return DecisionEvent(
@@ -215,8 +215,16 @@ def score_transaction(
         canary_pct: Share of transactions for the challenger, 0 to 100.
 
     Returns:
-        The decision, with the features behind it.
+        The decision, with the features behind it and, unless it is an approval, the reasons.
+
+    Raises:
+        ModelRegistryError: If the model has no explainer, so it was not loaded to be live.
     """
     features = compute_features(event.model_dump(), state)
     role, model = pick_model(event.trans_num, models, canary_pct)
-    return make_decision(event, features, role, model)
+    decision = make_decision(event, features, role, model)
+    if decision.decision == "approve":
+        return decision
+    if model.explainer is None:
+        raise ModelRegistryError(f"model version {model.version} was loaded without an explainer")
+    return decision.model_copy(update={"reasons": model.explainer.explain(features)})

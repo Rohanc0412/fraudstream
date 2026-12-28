@@ -1118,7 +1118,8 @@ pinned to the commit of a release, because a tag can be moved to other code.
 `make audit-packages` ignores two vulnerabilities by name. Neither had a fixed release on 2026-12-24:
 
 - CVE-2026-92786 (LightGBM, high): a manipulated model file can write outside its memory while SHAP
-  values are computed. The code computes none, and loads only models from its own registry.
+  values are computed. The code computed none at that time. Since the reason codes it does;
+  [ADR-0054](#adr-0054-three-shap-reasons-for-each-review-and-decline) has the new assessment.
 - CVE-2026-137940 (Pillow, medium): a manipulated image can crash a division of its pixels. Pillow is
   installed for Matplotlib, which MLflow needs, and the project opens no images.
 
@@ -1134,8 +1135,7 @@ pinned to the commit of a release, because a tag can be moved to other code.
 
 - A red job can be repeated locally with the target it names.
 - A vulnerability published tomorrow turns the `security` job red without any change to the code.
-- The two exceptions must be removed by hand when a fix is released. Reason codes based on SHAP values
-  would make the first one matter: check it again before they are added.
+- The two exceptions must be removed by hand when a fix is released.
 - The `parity` job runs the stack tests one after another, so it is the slowest job.
 
 ### Verify remotely
@@ -1875,3 +1875,71 @@ models.
   can change which retraining passes the gate.
 - The fast mode proves the mechanism. Its capture rates come from a small synthetic data set and say
   nothing about real cards.
+
+## ADR-0054: Three SHAP reasons for each review and decline
+
+### Context
+
+Someone who reviews a transaction, or answers a customer whose payment was declined, needs to know
+why the model was suspicious. A score alone does not say that. SHAP values split a score into one
+part per feature.
+
+### Decision
+
+- `shap.TreeExplainer` explains the model that made the decision. The 3 features with the largest
+  absolute SHAP value are stored in `decisions.reasons`, sent on the topic `decisions` and returned
+  by `POST /score`.
+- Only reviews and declines are explained, about 0.6% of the real transactions. Shadow scores are not,
+  because nobody acts on them.
+- The model watcher builds the explainer in its own thread, before it swaps the model. A challenger
+  that cannot be explained counts as one that cannot be loaded, so the champion goes on.
+- A reason keeps its sign. A feature that lowered the score can be among the three, and its text then
+  ends in `(lowers the risk)`.
+- The texts are format strings in `config/reason_text.yaml`. Each is tried at the start, so a mistake
+  there stops the scorer before its first transaction, not at the first decline.
+- `make verify-t31-latency` compares the latest steady run in `docs/results.md` with the first one.
+  It is run by hand, like the load tests, and is not part of `make verify`, `make verify-stack` or
+  CI: the result depends on the machine and on what else runs there.
+
+### The LightGBM vulnerability
+
+`make audit-packages` still ignores CVE-2026-92786 (high): a manipulated model file can make LightGBM
+write outside its memory while it computes SHAP values. Checked again on 2026-12-27:
+
+- **There is no fixed release.** 4.7.0 is the latest version and is affected. The
+  [issue](https://github.com/lightgbm-org/LightGBM/issues/7357) is open, and the
+  [fix](https://github.com/lightgbm-org/LightGBM/pull/7366) is not merged.
+- **The vulnerable code now runs.** For a LightGBM model, `TreeExplainer` calls LightGBM's own
+  `predict(pred_contrib=True)`.
+- **An attacker cannot reach it with a transaction.** The bug needs a model file with invalid node
+  numbers. The scorer and the API load models only by version from our MLflow registry, and only this
+  repository's pipelines write versions there. No message, request or setting names a model file.
+- **What remains is write access to the registry.** MLflow has no login. It listens on 127.0.0.1, or
+  inside the kind cluster, so any program there can register a model. Such a program could already
+  change every decision with a valid model; the bug would add control over the scorer process, which
+  runs in a container without root rights.
+
+MLflow needs a login before anyone else can reach it, and a model file from elsewhere must never be
+registered. Upgrade LightGBM and remove the exception as soon as a fixed release exists.
+
+### Alternatives considered
+
+- Explaining every transaction: the explanation takes longer than the score, for approvals that
+  nobody reads.
+- Explaining later in another process: keeps the scorer faster, but the row and the message would
+  first exist without reasons, and that process would have to load the same model version.
+- Calling `predict(pred_contrib=True)` directly: gives the same values without the package `shap`.
+  `TreeExplainer` also works for other tree models.
+- Only features that raised the score: some decisions would have fewer than 3 reasons.
+- A fork of LightGBM with the open fix: a build of our own for each platform, for a risk that the
+  registry already limits.
+
+### Consequences
+
+- An explained decision takes about 7 ms longer. The numbers are in [Results](results.md#reason-codes).
+- Building an explainer takes about 0.6 s in the watcher's thread. It shares the interpreter with
+  scoring, so a few decisions during a swap can be slower.
+- SHAP values describe the model, not the cause of a fraud. Related features, such as the three
+  over 7 days, share their weight.
+- The column needs migration 0009 before the new scorer starts. An older scorer still works with it.
+- Rows from before the migration have an empty list, also reviews and declines.

@@ -24,6 +24,7 @@ from fraudstream.sim_clock import SimClock
 from fraudstream.streaming import scoring_consumer
 from fraudstream.streaming.scoring_consumer import ScoringConsumer
 from fraudstream.streaming.transaction_replayer import build_events
+from tests.fixtures.fake_explainer import FirstFeaturesExplainer
 
 pytestmark = pytest.mark.unit
 
@@ -90,7 +91,7 @@ class BrokenModel:
         raise ValueError("wrong number of features")
 
 
-CHALLENGER = LoadedModel("2", AmountModel(), 0.1, 0.01)
+CHALLENGER = LoadedModel("2", AmountModel(), 0.1, 0.01, FirstFeaturesExplainer())
 
 
 class World:
@@ -104,7 +105,9 @@ class World:
         self.shadow_table: dict[str, DecisionEvent] = {}
         self.sent: list[dict[str, Any]] = []
         self.redis = FakeRedis(decode_responses=True)
-        self.models = LiveModels(LoadedModel("1", AmountModel(), 0.5, 0.05), None)
+        self.models = LiveModels(
+            LoadedModel("1", AmountModel(), 0.5, 0.05, FirstFeaturesExplainer()), None
+        )
         self.steps: list[str] = []
         self.crash_at: tuple[str, str, int] | None = None
         self.delivery_error: KafkaError | None = None
@@ -265,12 +268,23 @@ def test_run_crash_at_any_step_then_restart_processes_every_event_once(
     assert world.shadow_table.keys() == world.table.keys()
 
 
+def test_run_stores_reasons_for_reviews_and_declines_only(world: World) -> None:
+    world.start().run(world.stop)
+
+    reason_counts = {
+        (decision.decision == "approve", len(decision.reasons)) for decision in world.table.values()
+    }
+    assert reason_counts == {(True, 0), (False, 3)}
+
+
 def test_run_retry_with_new_model_publishes_the_stored_decision(world: World) -> None:
     world.messages = world.messages[:1]
     world.crash_at = ("after", "insert", 1)
     with pytest.raises(CrashError):
         world.start().run(world.stop)
-    world.models = LiveModels(LoadedModel("2", AmountModel(), 0.0, 0.0), None)
+    world.models = LiveModels(
+        LoadedModel("2", AmountModel(), 0.0, 0.0, FirstFeaturesExplainer()), None
+    )
 
     world.start().run(world.stop)
 
@@ -357,7 +371,8 @@ def test_run_shadow_with_broken_challenger_keeps_deciding(world: World, day: pd.
 
 
 def test_run_counts_decisions_by_type_role_and_version(world: World) -> None:
-    world.models = LiveModels(LoadedModel("counted", AmountModel(), 0.5, 0.05), None)
+    champion = world.models.champion._replace(version="counted")
+    world.models = LiveModels(champion, None)
     scores_before = read_metric("fraud_score_count", model_role="champion")
 
     world.start().run(world.stop)

@@ -86,6 +86,7 @@ class LoadTestConfig(NamedTuple):
         settle_seconds: Longest time for that after the replay.
         steady_rate: Events per second in the mode steady.
         scale_out_scorers: Containers in the mode scale-out.
+        max_p99_increase: Largest increase of the p99 over the first steady run in the results.
     """
 
     max_lag: int
@@ -93,6 +94,7 @@ class LoadTestConfig(NamedTuple):
     settle_seconds: float
     steady_rate: float
     scale_out_scorers: int
+    max_p99_increase: float
 
 
 def load_config(path: Path = MONITORING_CONFIG_PATH) -> LoadTestConfig:

@@ -103,6 +103,24 @@ class TransactionEvent(BaseModel):
     unix_time: int
 
 
+class Reason(BaseModel):
+    """One feature that moved a score, as stored with the decision.
+
+    Attributes:
+        feature: Name of the feature.
+        value: Its value for this transaction.
+        shap: Its share of the score in log-odds; above 0 it raised the score, below 0 lowered it.
+        text: The same for a person to read, worded by config/reason_text.yaml.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    feature: str
+    value: float | str
+    shap: float
+    text: str
+
+
 class DecisionEvent(BaseModel):
     """The scorer's answer to one transaction: a row of the decisions table and its message.
 
@@ -114,6 +132,8 @@ class DecisionEvent(BaseModel):
         decision: What the thresholds of the model version make of the score.
         model_version: Number of the version in the registry.
         model_role: Alias through which the version was live, champion or challenger.
+        reasons: Why the transaction was not approved, the strongest reason first; empty for an
+            approval.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -125,3 +145,4 @@ class DecisionEvent(BaseModel):
     decision: Decision
     model_version: str
     model_role: ModelRole
+    reasons: tuple[Reason, ...] = ()

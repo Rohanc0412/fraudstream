@@ -17,6 +17,7 @@ from fraudstream.serving.api.app import create_app
 from fraudstream.serving.api.scoring_routes import TransactionScorer
 from fraudstream.serving.model_router import CANARY_PCT_KEY
 from fraudstream.streaming.transaction_replayer import build_events
+from tests.fixtures.fake_explainer import FirstFeaturesExplainer
 
 pytestmark = pytest.mark.unit
 
@@ -30,7 +31,8 @@ class CountModel:
 
 
 MODELS = LiveModels(
-    LoadedModel("1", CountModel(), 0.5, 0.02), LoadedModel("2", CountModel(), 0.5, 0.02)
+    LoadedModel("1", CountModel(), 0.5, 0.02, FirstFeaturesExplainer()),
+    LoadedModel("2", CountModel(), 0.5, 0.02, FirstFeaturesExplainer()),
 )
 
 
@@ -74,6 +76,7 @@ def test_score_card_with_history_uses_stored_state(
     assert decision.trans_num == event.trans_num
     assert decision.features == process(event.model_dump(), store)
     assert (decision.score, decision.decision) == (0.03, "review")
+    assert len(decision.reasons) == 3
 
 
 def test_score_stores_nothing(

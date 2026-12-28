@@ -5,11 +5,11 @@ drift, retrains when the data changes, and releases a new model only after a pro
 shadow run and a canary, with automatic rollback.
 
 **Status:** the local service stack, client factories, event-time clock, data ingestion, time-based
-splits, the feature table, baseline training, the training pipeline with its promotion gate, the Kafka
-topics, the transaction replayer, the scoring consumer with shadow mode and canary routing, metrics,
-drift detection, live metrics from delayed labels, the retrain trigger, the step-by-step rollout with
-automatic rollback and the deployment to a local Kubernetes cluster exist. The API scores single
-transactions; it has no login yet.
+splits, the feature table, baseline training, the training pipeline with its promotion gate, the
+Kafka topics, the transaction replayer, the scoring consumer with shadow mode, canary routing and
+reason codes, metrics, drift detection, live metrics from delayed labels, the retrain trigger, the
+step-by-step rollout with automatic rollback and the deployment to a local Kubernetes cluster exist.
+The API scores single transactions; it has no login yet.
 
 **Latency:** at a steady 100 events per second, a decision takes 18 ms (p50) and 43 ms (p99) from
 sending the transaction to the stored decision. One scorer sustains 159 events per second, three

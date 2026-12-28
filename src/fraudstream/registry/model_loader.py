@@ -20,6 +20,7 @@ from fraudstream.features.feature_engineering import select_model_inputs
 from fraudstream.logging_config import get_logger
 from fraudstream.monitoring.metrics import CHALLENGER_LOAD, MODEL_REFRESH, SCORING_ERRORS
 from fraudstream.registry.model_aliases import CHALLENGER, CHAMPION, ModelAliases
+from fraudstream.serving.reason_codes import ReasonExplainer, load_reason_texts
 
 DECLINE_THRESHOLD_TAG = "decline_threshold"
 REVIEW_THRESHOLD_TAG = "review_threshold"
@@ -37,12 +38,15 @@ class LoadedModel(NamedTuple):
         booster: Fitted model.
         decline_threshold: Scores at or above this value are declined.
         review_threshold: Scores at or above this value, but not declined, go to review.
+        explainer: Finds the reasons behind its scores; None unless a LiveModelWatcher loaded it,
+            because only live decisions need reasons.
     """
 
     version: str
     booster: lgb.Booster
     decline_threshold: float
     review_threshold: float
+    explainer: ReasonExplainer | None = None
 
 
 class LiveModels(NamedTuple):
@@ -151,11 +155,15 @@ class LiveModelWatcher:
 
         Raises:
             ModelRegistryError: If there is no champion or it lacks a threshold.
+            ConfigurationError: If config/reason_text.yaml is invalid.
         """
+        self._reason_texts = load_reason_texts()
         self._client = client
         self._model_name = model_name
         self._logger = get_logger("model_loader")
-        self._models = LiveModels(load_alias(client, model_name, CHAMPION), None)
+        self._models = LiveModels(
+            self._add_explainer(load_alias(client, model_name, CHAMPION)), None
+        )
         self.refresh()
 
     @property
@@ -215,7 +223,10 @@ class LiveModelWatcher:
         for loaded in self._models:
             if loaded is not None and loaded.version == version:
                 return loaded
-        return load_version(self._client, self._model_name, version)
+        return self._add_explainer(load_version(self._client, self._model_name, version))
+
+    def _add_explainer(self, model: LoadedModel) -> LoadedModel:
+        return model._replace(explainer=ReasonExplainer(model.booster, self._reason_texts))
 
 
 def score(model: lgb.Booster, rows: pd.DataFrame) -> npt.NDArray[np.float64]:
