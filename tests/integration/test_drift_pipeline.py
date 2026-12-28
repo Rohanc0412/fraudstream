@@ -10,10 +10,10 @@ import numpy as np
 import pandas as pd
 import pytest
 from prefect.testing.utilities import prefect_test_harness
-from psycopg.types.json import Jsonb
 
 from fraudstream.clients.mlflow import select_server
 from fraudstream.clients.postgres import apply_migrations, create_postgres_connection
+from fraudstream.data.event_models import DecisionEvent
 from fraudstream.features.batch_feature_builder import compute_feature_table
 from fraudstream.features.feature_engineering import FEATURE_NAMES
 from fraudstream.monitoring.drift_detector import (
@@ -27,7 +27,7 @@ from fraudstream.pipelines.drift_pipeline import drift_pipeline
 from fraudstream.pipelines.event_time_schedule import SELECT_EVENT_SPAN, follow_decisions
 from fraudstream.settings import Settings
 from fraudstream.sim_clock import SimClock
-from fraudstream.streaming.scoring_consumer import INSERT_DECISION
+from tests.fixtures.stored_decisions import insert_decisions
 
 pytestmark = pytest.mark.integration
 
@@ -53,7 +53,15 @@ def test_follow_decisions_exports_drift_of_stored_window(
         stored[list(FEATURE_NAMES)].to_json(orient="records", double_precision=15)
     )
     decisions = [
-        (trans_num, ts, Jsonb(values), score, "approve", "1", "champion")
+        DecisionEvent(
+            trans_num=trans_num,
+            ts=ts,
+            features=values,
+            score=score,
+            decision="approve",
+            model_version="1",
+            model_role="champion",
+        )
         for trans_num, ts, values, score in zip(
             stored["trans_num"], stored["ts"], features, scores.tolist(), strict=True
         )
@@ -62,8 +70,7 @@ def test_follow_decisions_exports_drift_of_stored_window(
     stop = Event()
     with prefect_test_harness(), create_postgres_connection(temporary_schema) as connection:
         apply_migrations(connection)
-        with connection.transaction(), connection.cursor() as cursor:
-            cursor.executemany(INSERT_DECISION, decisions)
+        insert_decisions(connection, decisions)
         plan = connection.execute(f"EXPLAIN {SELECT_EVENT_SPAN}").fetchall()
         connection.commit()
 

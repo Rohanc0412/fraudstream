@@ -14,7 +14,6 @@ import pytest
 import uvicorn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from psycopg.types.json import Jsonb
 
 from fraudstream.clients.kafka import create_kafka_producer
 from fraudstream.clients.mlflow import create_mlflow_client
@@ -29,7 +28,6 @@ from fraudstream.serving.api.app import create_app
 from fraudstream.serving.api.console_routes import ConsoleBackend
 from fraudstream.serving.model_router import CANARY_PCT_KEY, SHADOW_KEY
 from fraudstream.settings import Settings
-from fraudstream.streaming.scoring_consumer import INSERT_DECISION
 from fraudstream.streaming.topics import DECISIONS, TRANSACTIONS
 from fraudstream.streaming.transaction_replayer import (
     build_events,
@@ -46,6 +44,7 @@ from tests.fixtures.console_login import (
     make_cookies,
 )
 from tests.fixtures.isolated_scorer import REDIS_TEST_DATABASE, Scorer, send, wait_until
+from tests.fixtures.stored_decisions import insert_decisions
 
 pytestmark = pytest.mark.integration
 
@@ -97,23 +96,25 @@ def table(clean: pd.DataFrame) -> pd.DataFrame:
 
 def store_decisions(connection: psycopg.Connection, table: pd.DataFrame) -> list[str]:
     """Store a decision per row, two thirds of them flagged; returns those IDs, newest first."""
-    decisions = ("approve", "review", "decline")
-    rows = [
-        (
-            row["trans_num"],
-            row["ts"].to_pydatetime(),
-            Jsonb({name: row[name] for name in FEATURE_NAMES}),
-            0.5,
-            decisions[number % 3],
-            "1",
-            "champion",
-            Jsonb([REASON] if number % 3 else []),
+    names = ("approve", "review", "decline")
+    decisions = [
+        DecisionEvent(
+            trans_num=row["trans_num"],
+            ts=row["ts"].to_pydatetime(),
+            features={name: row[name] for name in FEATURE_NAMES},
+            score=0.5,
+            decision=names[number % 3],
+            model_version="1",
+            model_role="champion",
+            reasons=(REASON,) if number % 3 else (),
         )
         for number, row in enumerate(table.to_dict("records"))
     ]
-    with connection.cursor() as cursor:
-        cursor.executemany(INSERT_DECISION, rows)
-    flagged = sorted(((row[1], row[0]) for row in rows if row[4] != "approve"), reverse=True)
+    insert_decisions(connection, decisions)
+    flagged = sorted(
+        ((entry.ts, entry.trans_num) for entry in decisions if entry.decision != "approve"),
+        reverse=True,
+    )
     return [trans_num for _, trans_num in flagged]
 
 
