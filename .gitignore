@@ -24,5 +24,6 @@ __pycache__/
 # Frontend and docs builds
 node_modules/
 /frontend/dist/
+/frontend/test-results/
 /site/
 .lycheecache

@@ -1,0 +1,124 @@
+/*
+ * The theme: the only file with colours, fonts, sizes and spacing. ADR-0056 explains the direction.
+ *
+ * Every default of Tailwind is removed first, so a class such as p-4 or text-red-500 does not exist
+ * and ESLint reports it. Each colour has its paper value first and its carbon copy value second.
+ */
+@import "@fontsource-variable/besley/wght.css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-sans/700.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/600.css";
+@import "tailwindcss";
+
+@theme {
+  --*: initial;
+
+  --color-paper: light-dark(#f6f1e6, #17191b);
+  --color-paper-shade: light-dark(#ebe4d4, #23272a);
+  --color-ink: light-dark(#1d1a16, #ece7da);
+  --color-ink-faded: light-dark(#5b5447, #b0ab9b);
+  --color-rule: light-dark(#cdc3ad, #3d4245);
+  --color-veil: light-dark(rgb(29 26 22 / 0.35), rgb(0 0 0 / 0.55));
+
+  /* The stamps: the only strong colours of the console. */
+  --color-stamp-decline: light-dark(#b02a12, #f58a6b);
+  --color-stamp-review: light-dark(#7f5600, #dfae4c);
+  --color-stamp-approve: light-dark(#3b6645, #93c29b);
+
+  --font-serif: "Besley Variable", Rockwell, Georgia, serif;
+  --font-sans: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", Consolas, monospace;
+  --default-font-family: var(--font-sans);
+  --default-mono-font-family: var(--font-mono);
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 550;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  --text-stamp: 0.6875rem;
+  --text-stamp--line-height: 1rem;
+  --text-note: 0.75rem;
+  --text-note--line-height: 1rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.25rem;
+  --text-lead: 1rem;
+  --text-lead--line-height: 1.5rem;
+  --text-heading: 1.25rem;
+  --text-heading--line-height: 1.75rem;
+  --text-title: 1.875rem;
+  --text-title--line-height: 2.25rem;
+
+  --tracking-stamp: 0.14em;
+
+  /* No name may be a CSS display value: with a step called block, inline-block sets a width. */
+  --spacing-0: 0;
+  --spacing-hair: 0.125rem;
+  --spacing-tight: 0.25rem;
+  --spacing-snug: 0.5rem;
+  --spacing-cell: 0.75rem;
+  --spacing-group: 1.25rem;
+  --spacing-section: 2rem;
+  --spacing-margin: 3.5rem;
+
+  --container-note: 18rem;
+  --container-form: 24rem;
+  --container-panel: 36rem;
+  --container-sheet: 88rem;
+
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 64rem;
+}
+
+@custom-variant current-page (&[aria-current="page"]);
+
+/* A rubber stamp, never set quite straight. */
+@utility stamp-tilt-left {
+  rotate: -3deg;
+}
+
+@utility stamp-tilt-right {
+  rotate: 2deg;
+}
+
+/* The double line that closes an account. */
+@utility rule-double-t {
+  border-top: 3px double var(--color-ink);
+}
+
+@utility rule-double-b {
+  border-bottom: 3px double var(--color-ink);
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  :root[data-theme="paper"] {
+    color-scheme: light;
+  }
+
+  :root[data-theme="carbon"] {
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--color-ink);
+    color: var(--color-paper);
+  }
+}

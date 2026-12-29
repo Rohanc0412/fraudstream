@@ -43,6 +43,8 @@ know is scored as a card without earlier transactions.
 
 ## Console endpoints
 
+The [analyst console](architecture.md#analyst-console) uses all of them.
+
 | Endpoint | Answer |
 | --- | --- |
 | `POST /api/login` | 204 and the session cookie |

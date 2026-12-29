@@ -7,6 +7,8 @@ Purpose: give a presenter the steps to show drift, retraining, rollout and rollb
 ```bash
 make up          # start the services
 make demo-reset  # version 1 as champion, no decisions, canary share 0
+make api         # start the API for the console
+make console     # start the console; keep it running and continue in a second terminal
 make demo-open   # open the browser tabs
 make demo FAST=1 PRESENTER=1
 ```

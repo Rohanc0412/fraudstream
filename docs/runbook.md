@@ -25,6 +25,7 @@ Run `make help` for the full list.
 | `make scorer` | Build and start the scoring consumer in a container |
 | `docker compose stop scorer` | Stop the scoring consumer; it continues where it stopped |
 | `make api` | Build and start the HTTP API in a container |
+| `make console` | Start the analyst console on `http://127.0.0.1:5173` until stopped with Ctrl+C; needs `make api` |
 | `make drift` | Check each week of decisions for drift until stopped with Ctrl+C |
 | `curl http://127.0.0.1:8003/metrics` | Read the drift gauges while `make drift` runs |
 | `make verify-t22` | Check drift detection on the test fixture |
@@ -58,6 +59,7 @@ Run `make help` for the full list.
 | `make verify-t21` | Check `POST /score`, a 1-minute load test per mode and the k6 script |
 | `make verify-t31` | Check the reasons on a one-day replay; needs `make up` |
 | `make verify-t32` | Check the console API: login, decision stream, queue, verdicts and model status; needs `make up` |
+| `make verify-t33` | Check the console without services and take the pictures in `docs/images/console/` again |
 | `make verify-t31-latency` | Check that the latest steady p99 in `docs/results.md` is at most 20% above the first; by hand only, after `make load-test MODE=steady` |
 | `make train-baseline` | Train the baseline and log it to the MLflow server |
 | `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
@@ -338,6 +340,23 @@ variable is required.
 | `POSTGRES_USER`, `POSTGRES_PASSWORD` | Postgres superuser; Docker Compose and kind only |
 | `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | Grafana login; Docker Compose and kind only |
 
+## Console
+
+`make api`, then `make console`, then log in with `CONSOLE_USERNAME` and the password behind
+`CONSOLE_PASSWORD_HASH`. Every npm command also works in the Windows Command Prompt:
+
+```bat
+cd frontend
+npm ci
+npm run dev
+```
+
+The dev server forwards `/api` to the address in `frontend/.env.development`, which is that of
+`make api`. A variable of the shell has priority, for example `set CONSOLE_API_URL=http://localhost:8080`
+in the Command Prompt before `npm run dev`.
+
+Decisions from before the reason codes have no reasons, and the console says so in the case.
+
 ## Ports
 
 The services listen on 127.0.0.1 only.
@@ -347,6 +366,8 @@ The services listen on 127.0.0.1 only.
 | 3000 | Grafana |
 | 4200 | Prefect |
 | 5000 | MLflow |
+| 4173 | Built console, only during `make verify-t33` |
+| 5173 | Analyst console, `make console` |
 | 5432 | Postgres |
 | 6379 | Redis |
 | 8000 | Scorer metrics, at `/metrics` |
@@ -369,6 +390,8 @@ The services listen on 127.0.0.1 only.
 | `make api` fails, log has a `ValidationError` for `ConsoleSettings` | A `CONSOLE_` variable is missing or invalid | Add all three to `.env`, see [Environment variables](#environment-variables) |
 | `make kind-up` says `set CONSOLE_... in .env` | `.env` is older than the console | The same |
 | Login works, but the next request gets a 401 | The browser drops the secure cookie, because the page is neither HTTPS nor on this machine | Open the console through 127.0.0.1 or HTTPS |
+| `Port 5173 is already in use` | Another console or Vite server runs | Stop it. The port is fixed, because `make demo-open` opens it |
+| The console says that the API does not answer | The API is not on the address in `frontend/.env.development` | Run `make api`, or see [Console](#console) |
 | `open_alerts` is null | Prometheus does not answer | Run `make up` |
 | `required variable ... is missing a value` | There is no `.env` | Copy `.env.example` to `.env` |
 | `port is already allocated` | Another program uses the port | Stop it, then run `make up` |

@@ -382,6 +382,29 @@ Measured on 2026-12-28 on the same machine with `EXPLAIN ANALYZE`, for one page 
 
 The index is not worth another migration, so there is none.
 
+## Console
+
+Measured on 2026-12-28 on the same machine: `make console` and Chromium with the real API, Kafka
+and Postgres, while 100 decisions per second were sent. One run.
+
+| Measurement | Value |
+| --- | --- |
+| From the login to the open decision stream | 38 ms |
+| Rows in the feed, all different | 200 |
+| Longest time between two frames in 3 s | 179 ms |
+| Built JavaScript | 426 kB, 135 kB with gzip |
+
+Lowest contrast of each colour on the two backgrounds, computed from `frontend/src/theme.css`. WCAG
+AA asks for 4.5.
+
+| Text | Paper | Carbon copy |
+| --- | --- | --- |
+| Ink | 13.7 | 12.2 |
+| Faded ink | 5.9 | 6.6 |
+| Decline | 5.2 | 6.3 |
+| Review | 5.1 | 7.4 |
+| Approve | 5.2 | 7.5 |
+
 ## Drift detection
 
 Measured on 2026-12-24 on the same machine, on Windows: the stored decisions of model version 1 for

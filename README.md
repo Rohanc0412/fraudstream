@@ -9,17 +9,20 @@ splits, the feature table, baseline training, the training pipeline with its pro
 Kafka topics, the transaction replayer, the scoring consumer with shadow mode, canary routing and
 reason codes, metrics, drift detection, live metrics from delayed labels, the retrain trigger, the
 step-by-step rollout with automatic rollback and the deployment to a local Kubernetes cluster exist.
-The API scores single transactions and serves the analyst console behind a login; the console's web
-page does not exist yet.
+The API scores single transactions and serves the data of the analyst console, a web page with the
+live decisions and the review queue.
 
 **Latency:** at a steady 100 events per second, a decision takes 18 ms (p50) and 43 ms (p99) from
 sending the transaction to the stored decision. One scorer sustains 159 events per second, three
 sustain 422. These are 10-minute runs on a laptop; see [Load test](docs/results.md#load-test).
 
+![A flagged transaction in the analyst console](docs/images/console/case-paper.png)
+
 ## Quickstart
 
-You need [uv](https://docs.astral.sh/uv/), Docker with Compose, Node.js, GNU Make and Git. On
-Windows, install Git for Windows in its default folder; Make runs its recipes in Git Bash.
+You need [uv](https://docs.astral.sh/uv/), Docker with Compose, Node.js 24.15 or newer, GNU Make
+and Git. On Windows, install Git for Windows in its default folder; Make runs its recipes in Git
+Bash.
 
 ```bash
 uv sync                    # create .venv with the locked dependencies
@@ -37,6 +40,7 @@ make topics                # create the Kafka topics
 make migrate               # create the database tables
 make scorer                # start the scoring consumer
 make api                   # start the HTTP API on port 8002
+make console               # start the analyst console on port 5173
 uv run python -m fraudstream.streaming.transaction_replayer --end 2020-07-02  # replay one day
 make demo FAST=1           # show drift, retraining, rollout and rollback in under 15 minutes
 make load-test             # measure the scorer's throughput for 10 minutes

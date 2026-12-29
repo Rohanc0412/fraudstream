@@ -42,6 +42,7 @@ flowchart LR
     redis -->|rollout controls| console
     registry -->|aliases| console
     prometheus -->|firing alerts| console
+    console <-->|/api, session cookie| browser[Analyst console in the browser]
     scorer -->|invalid messages| dlq[transactions.dlq]
     postgres -->|decisions of a week| drift[Drift pipeline]
     registry -->|reference of the champion| drift
@@ -396,6 +397,25 @@ written and writes only analyst labels:
 The requests are on the [API](api.md#console-endpoints) page, the reasons in
 [ADR-0055](decisions.md#adr-0055-console-api-with-one-account-and-a-session-cookie).
 
+## Analyst console
+
+A React application in `frontend/`. `make console` serves it with Vite, which forwards `/api` to the
+API, so the browser sees one origin and sends the session cookie.
+
+| Page | Reads | Behaviour |
+| --- | --- | --- |
+| Login | Nothing | Any answer with status 401 leads here |
+| Live feed | Decision stream | The latest 200 decisions, drawn 4 times a second; Hold stops the changes |
+| Review queue | Queue, page by page | A row opens the case with its reasons, word for word as the API sends them |
+| Status bar, on every page after the login | Model status every 5 seconds | Says so if its values are old |
+
+A verdict removes the case from the queue at once. If the API does not store it, that one case returns
+to its place and a message says so. All requests are in `src/api/`; components reach them only through
+the hooks in `src/hooks/`. The design is in
+[ADR-0056](decisions.md#adr-0056-the-console-looks-like-a-bank-ledger).
+
+![Live feed](images/console/live-feed-paper.png)
+
 ## Metrics
 
 Prometheus scrapes Redpanda, the drift, label and rollout pipelines and every scorer container, found
@@ -501,7 +521,8 @@ minus the offset that the group `fraudstream-scorer` has committed, both from Re
 | Client factories | `src/fraudstream/clients/` | Built |
 | Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
 | Local services | `docker-compose.yml` | Built |
-| API | `src/fraudstream/serving/api/` | Built: health check, `POST /score` and the console API with a login; the console itself is not built |
+| API | `src/fraudstream/serving/api/` | Built: health check, `POST /score` and the console API with a login |
+| Analyst console | `frontend/` | Built; served by Vite on the host, not in a container |
 | Scripted demo | `scripts/run_demo.py`, `scripts/demo_*.py` | Built; runs on the host |
 | Load tests | `scripts/run_load_test.py`, `load_tests/score_endpoint.js` | Built |
 | Kubernetes manifests | `deploy/k8s/` | Built for kind |
