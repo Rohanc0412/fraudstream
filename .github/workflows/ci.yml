@@ -166,6 +166,52 @@ jobs:
         if: failure()
         run: docker compose --profile scorer --profile api logs --tail=200
 
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: uv sync
+      # The test makes a login of its own; these passwords are for the services of this job only.
+      - run: cp .env.example .env
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Reads the cache that the parity job writes, for the Compose builds below.
+      - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: .
+          files: docker-compose.yml
+          targets: mlflow,scorer
+          set: |
+            *.output=type=cacheonly
+            mlflow.cache-from=type=gha,scope=parity-mlflow
+            scorer.cache-from=type=gha,scope=parity-scorer
+      # Chromium also needs system libraries, which make verify-t34 does not install.
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: make up
+      # Builds the console, then Playwright starts it together with the API and the scorer.
+      - run: make verify-t34
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-results
+          path: frontend/test-results/
+          if-no-files-found: warn
+      - name: Show the logs of the services
+        if: failure()
+        run: docker compose logs --tail=200
+
   smoke-train:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

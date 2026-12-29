@@ -3,7 +3,6 @@
 import threading
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from datetime import timedelta
 from itertools import takewhile
 
@@ -11,21 +10,14 @@ import httpx
 import pandas as pd
 import psycopg
 import pytest
-import uvicorn
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from fraudstream.clients.kafka import create_kafka_producer
-from fraudstream.clients.mlflow import create_mlflow_client
 from fraudstream.clients.postgres import apply_migrations, create_postgres_connection
-from fraudstream.clients.redis import create_redis_client
 from fraudstream.data.event_models import DecisionEvent
 from fraudstream.features.batch_feature_builder import compute_feature_table
 from fraudstream.features.feature_engineering import FEATURE_NAMES
 from fraudstream.monitoring.label_join import join_released_labels
-from fraudstream.registry.model_aliases import ModelAliases
-from fraudstream.serving.api.app import create_app
-from fraudstream.serving.api.console_routes import ConsoleBackend
 from fraudstream.serving.model_router import CANARY_PCT_KEY, SHADOW_KEY
 from fraudstream.settings import Settings
 from fraudstream.streaming.topics import DECISIONS, TRANSACTIONS
@@ -43,7 +35,8 @@ from tests.fixtures.console_login import (
     make_console_settings,
     make_cookies,
 )
-from tests.fixtures.isolated_scorer import REDIS_TEST_DATABASE, Scorer, send, wait_until
+from tests.fixtures.isolated_api import make_app, serve
+from tests.fixtures.isolated_scorer import Scorer, send
 from tests.fixtures.stored_decisions import insert_decisions
 
 pytestmark = pytest.mark.integration
@@ -54,17 +47,6 @@ REASON = {"feature": "amt", "value": 12.5, "shap": 1.5, "text": "amount 12.50"}
 REPLAY_SPEED = 3_600
 REPLAY_DAYS = 3
 STREAM_TIMEOUT_SECONDS = 60
-
-
-def make_app(settings: Settings, model_name: str, decisions_topic: str) -> FastAPI:
-    """The application with the real services, but with a login, topic and model of the test."""
-    app = create_app()
-    app.state.console_settings = make_console_settings()
-    redis_client = create_redis_client(settings)
-    redis_client.select(REDIS_TEST_DATABASE)
-    aliases = ModelAliases(create_mlflow_client(settings), model_name)
-    app.state.console = ConsoleBackend(settings, redis_client, aliases, decisions_topic)
-    return app
 
 
 @pytest.fixture
@@ -80,7 +62,7 @@ def connection(temporary_schema: Settings) -> Iterator[psycopg.Connection]:
 @pytest.fixture
 def client(connection: psycopg.Connection, temporary_schema: Settings) -> Iterator[TestClient]:  # noqa: ARG001 - the tables must exist
     """Client of the API that has logged in with the password."""
-    app = make_app(temporary_schema, "no-model", DECISIONS.name)
+    app = make_app(temporary_schema, "no-model", DECISIONS.name, make_console_settings())
     client = make_client(app)
     login = client.post("/api/login", json={"username": USERNAME, "password": PASSWORD})
     assert login.status_code == 204
@@ -221,7 +203,7 @@ def test_training_labels_ignore_contradicting_verdicts(
 
 
 def test_model_status_reads_the_real_services(model_name: str) -> None:
-    app = make_app(Settings(), model_name, DECISIONS.name)
+    app = make_app(Settings(), model_name, DECISIONS.name, make_console_settings())
     client = make_client(app)
     client.cookies.update(make_cookies(app.state.console_settings))
     with app.state.console.redis_client as redis_client:
@@ -239,23 +221,6 @@ def test_model_status_reads_the_real_services(model_name: str) -> None:
         "canary_pct": 10,
         "shadow": True,
     }
-
-
-@contextmanager
-def serve(app: FastAPI) -> Iterator[str]:
-    """Run the application on a free port; TestClient cannot read a stream that never ends."""
-    config = uvicorn.Config(
-        app, host="127.0.0.1", port=0, lifespan="off", timeout_graceful_shutdown=3
-    )
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run)
-    thread.start()
-    try:
-        wait_until(lambda: server.started, "started server")
-        yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
-    finally:
-        server.should_exit = True
-        thread.join()
 
 
 def read_event(url: str, cookies: dict[str, str], on_open: Callable[[], object]) -> DecisionEvent:
@@ -278,7 +243,9 @@ def test_stream_receives_new_decisions_during_replay(
     later = later[later["ts"] < later["ts"].iloc[0] + timedelta(days=REPLAY_DAYS)]
     send(scorer, earlier)
     scorer.wait_until_idle()
-    app = make_app(scorer.settings, model_name, scorer.topic(DECISIONS).name)
+    app = make_app(
+        scorer.settings, model_name, scorer.topic(DECISIONS).name, make_console_settings()
+    )
     opened = threading.Barrier(3)
 
     with (

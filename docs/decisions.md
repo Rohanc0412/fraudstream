@@ -1094,7 +1094,7 @@ with `docker compose run`, calls rpk with `docker compose exec` and loads models
 
 ### Decision
 
-`ci.yml` has six jobs, and almost every step is a `make` target.
+`ci.yml` has seven jobs, and almost every step is a `make` target.
 
 | Job | Runs |
 | --- | --- |
@@ -1103,10 +1103,11 @@ with `docker compose run`, calls rpk with `docker compose exec` and loads models
 | `commit-lint` | `check_commit_message.py --commits`, the rules of the commit-msg hook, on pull requests |
 | `test` | `make test` with the 80% floor; the coverage summary is on the run's page and an artifact |
 | `parity` | `make verify-t08`, then `make up`, `make train-fixture` and `make verify-compose` |
+| `e2e` | `make up` and `make verify-t34`; an artifact with traces after a failure |
 | `smoke-train` | `make train-smoke` |
 
-`make verify-compose` is `make verify-stack` without the Kubernetes check. The champion that it needs
-comes from the test fixture.
+`make verify-compose` is `make verify-stack` without the checks that need Kubernetes or a
+browser. The champion that it needs comes from the test fixture.
 
 The parity test compares two users of one `WINDOWS` dictionary, so a wrong value there changes both
 sides equally (ADR-0034). The job therefore starts with `make verify-t08`, which compares the features
@@ -1142,7 +1143,7 @@ pinned to the commit of a release, because a tag can be moved to other code.
 
 Three checks need GitHub and are done by hand.
 
-1. Open a pull request. All six jobs must be green.
+1. Open a pull request. All seven jobs must be green.
 2. On a branch, change `"1h": SECONDS_PER_HOUR` to `"1h": 1800` in
    `src/fraudstream/features/feature_engineering.py` and open a pull request. The `parity` job must
    fail at `make verify-t08`; `test` fails too. To see the parity test itself fail, undo that and add
@@ -2035,7 +2036,9 @@ everything the same weight.
 - A dark theme with `dark:` classes: each component would name two colours. `light-dark()` keeps
   both values in one line of the theme.
 - ESLint 10: eslint-plugin-jsx-a11y supports only up to version 9.
-- Browser tests with the real API: they would need the services and could not run in `make verify`.
+- Browser tests with the real API only: they would need the services and could not run in
+  `make verify`. One such test was added later, see
+  [ADR-0057](#adr-0057-the-browser-test-starts-its-own-backend).
 
 ### Consequences
 
@@ -2046,3 +2049,43 @@ everything the same weight.
 - The pictures differ slightly between operating systems, so take them on one machine.
 - The console runs with Vite on the host. A container and its proxy are still to be built.
 - ESLint 9 gets no more updates. Change to 10 when eslint-plugin-jsx-a11y supports it.
+
+## ADR-0057: The browser test starts its own backend
+
+### Context
+
+One browser test must follow a transaction from the live feed to the `labels` table, with the real
+API. The containers of `make api` and `make scorer` do not fit: they use the login in `.env`, the real
+topics and tables, and need a trained champion. A test there would put verdicts next to real ones.
+
+### Decision
+
+- **One command.** `npx playwright test` starts `tests/fixtures/review_backend.py`, which needs only
+  `make up`. It reuses the isolated scorer of the integration tests: own topics, schema, cards and a
+  small model.
+- **The API runs in the test process**, with the same application code and the real services. It gets
+  a random password and signing key, which exist only in memory.
+- **One line per request over stdin and stdout.** The test asks for the replay when the feed is open,
+  and for the labels at the end.
+- **The end of stdin means clean up.** This also happens when Playwright is killed. A signal would
+  end a process on Windows without any clean-up.
+- **The replay takes about 24 seconds**, one simulated hour per second. The stream sends only new
+  decisions, so the replay must outlast the connection of the page.
+- **A CI job of its own**, `e2e`. It runs beside `parity`, which is the slowest job already.
+
+### Alternatives considered
+
+- The API container with other settings: it would test the image too, but the decisions topic is not
+  a setting, and the container does not start without a champion. `make verify-t21` tests the image.
+- Playwright's `webServer` for the backend: on Windows it ends the process without clean-up.
+- A Postgres package for Node to read `labels`: another dependency and a second place that knows the
+  connection.
+
+### Consequences
+
+- The tests with made-up answers stay in `console.spec.ts` and in `make verify`. `make verify-t34` is
+  part of `make verify-stack`.
+- Ports 4173 and 4174 must be free, so only one run at a time is possible.
+- Redpanda removes the empty consumer groups of a run by itself after some minutes. MLflow keeps the
+  deleted experiment in its trash, as after the other integration tests.
+- A trace has the password of its run, which is worthless afterwards.
