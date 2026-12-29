@@ -1996,3 +1996,53 @@ analysts judge mostly what the model has flagged, so their labels are a biased s
   missing in the stream, but not in the queue.
 - A stop of the API waits at most 3 seconds for open streams.
 - While MLflow does not answer, `/api/model/status` waits for the retries of its client.
+
+## ADR-0056: The console looks like a bank ledger
+
+### Context
+
+The analyst console needs a design. Analysts compare many rows of numbers, and the decision of each
+row matters most. A usual dashboard with cards, shadows and an accent colour wastes space and gives
+everything the same weight.
+
+### Decision
+
+- **Direction: "Ledger".** Ruled lines and dense tables, as in a bank's case ledger. A double line
+  closes a table. The light theme is paper with ink, the dark one its carbon copy.
+- **Only the stamps have strong colours.** Decline is vermilion, review ochre, approve green.
+  Alerts and errors use inverted ink or a frame. The stamp of an approval has a thinner line,
+  because it is on nearly every row.
+- **Fonts, served by the console itself.** Besley for headings: a Clarendon, the kind of letter on
+  old bank forms. IBM Plex Sans for text, and IBM Plex Mono for numbers, IDs and reasons, so that
+  columns line up and reasons read like typed case notes.
+- **One theme file.** `src/theme.css` removes all of Tailwind's scales and defines its own. `p-4`
+  or `text-red-500` is then an unknown class, which ESLint reports, as it does for values in
+  brackets, `style` attributes and colours or lengths in code. A test proves each of these rules.
+- **shadcn/ui as a pattern.** The components in `src/components/ui/` are built like its own, from
+  Radix and class-variance-authority, and belong to this repository. They take variants, not class
+  names.
+- **Vite forwards `/api`**, so the session cookie needs no cross-origin rules. The target is port
+  8002, where `make api` listens.
+- **A failed verdict restores one case**, not a copy of the queue, which would bring back cases
+  that were judged in the meantime.
+
+### Alternatives considered
+
+- Fraunces or Source Serif 4 for headings: good fonts, but they look like a magazine, not like a
+  form.
+- The generated files of the shadcn/ui command: they use Tailwind's scales and colours, so nearly
+  every class would have to be replaced.
+- A dark theme with `dark:` classes: each component would name two colours. `light-dark()` keeps
+  both values in one line of the theme.
+- ESLint 10: eslint-plugin-jsx-a11y supports only up to version 9.
+- Browser tests with the real API: they would need the services and could not run in `make verify`.
+
+### Consequences
+
+- axe cannot see a broken layout. A spacing step named `block` once turned `inline-block` into a
+  width and cut every stamp; only the pictures showed it. Look at them after a change of the theme.
+- The status bar is missing on the login page, because the API gives the status only to a session.
+- There is no logout, because the API has none.
+- The pictures differ slightly between operating systems, so take them on one machine.
+- The console runs with Vite on the host. A container and its proxy are still to be built.
+- ESLint 9 gets no more updates. Change to 10 when eslint-plugin-jsx-a11y supports it.

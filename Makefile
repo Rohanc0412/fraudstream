@@ -9,18 +9,20 @@ JSCPD := npx --yes jscpd@5.4.4
 MARKDOWNLINT := npx --yes markdownlint-cli2@0.25.0
 LINT_CHECKS := lint-ruff lint-format lint-types lint-dead-code lint-duplication lint-hygiene
 DOCS_CHECKS := docs-build docs-style docs-links
+FRONTEND_CHECKS := frontend-lint frontend-format frontend-types frontend-unused frontend-test frontend-build
 KAGGLE := uv run kaggle
 
 .DEFAULT_GOAL := help
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
 	lint-workflows lint-dockerfiles scan-secrets audit-packages \
 	train train-smoke train-fixture baf-benchmark topics migrate scorer api drift labels retrain-trigger rollout force-bad-challenger load-test load-test-api fixture-table kind-up kind-down \
+	console $(FRONTEND_CHECKS) \
 	verify verify-stack verify-compose verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
 	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26 verify-t27 \
 	verify-t28 verify-t28-stack verify-t29 verify-t30 verify-t31 \
-	verify-t31-latency verify-t32 demo demo-reset demo-open
+	verify-t31-latency verify-t32 verify-t33 demo demo-reset demo-open
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -103,6 +105,31 @@ scorer: ## Start the scoring consumer (needs make up, topics, migrate and a cham
 
 api: ## Start the HTTP API on port 8002 (needs make up and a champion from make train)
 	docker compose up -d --build --wait api
+
+# npm ci writes this file last. It is older than the lock file after a change of the packages.
+frontend/node_modules/.package-lock.json: frontend/package-lock.json
+	cd frontend && npm ci
+
+console: frontend/node_modules/.package-lock.json ## Start the analyst console on port 5173 until stopped (needs make api)
+	cd frontend && npm run dev
+
+frontend-lint: ## Check the console's code, its accessibility rules and that it uses only the theme
+	cd frontend && npm run lint
+
+frontend-format: ## Check the formatting of the console's code
+	cd frontend && npm run format:check
+
+frontend-types: ## Type-check the console
+	cd frontend && npm run typecheck
+
+frontend-unused: ## Find unused files, exports and packages of the console
+	cd frontend && npm run unused
+
+frontend-test: ## Run the component tests of the console
+	cd frontend && npm test
+
+frontend-build: ## Build the console into frontend/dist
+	cd frontend && npm run build
 
 drift: ## Check each week of decisions for drift until stopped (needs make up, migrate and a champion)
 	uv run python -m fraudstream.pipelines.drift_pipeline
@@ -193,7 +220,7 @@ train-smoke train-fixture: fixture-table
 baf-benchmark: ## Compare the champion with monthly retrainings on BAF, in docs/results.md (needs make data)
 	uv run python -m fraudstream.monitoring.baf_benchmark --measured-on "$$(date +%F)"
 
-verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 verify-t25 verify-t28 verify-t29 ## Run every check that needs no running services
+verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 verify-t25 verify-t28 verify-t29 verify-t33 ## Run every check that needs no running services
 
 verify-stack: verify-compose verify-t19 verify-t30 ## Run every check that needs running services
 
@@ -384,3 +411,10 @@ verify-t32: ## Verify the console API: login, decision stream, queue, labels and
 		tests/unit/monitoring/test_metrics.py tests/unit/scripts/test_kind_up.py
 	docker compose build scorer
 	uv run pytest -q -m integration tests/integration/test_console_api.py
+
+# The browser tests answer /api themselves. They also take the pictures in docs/images/console.
+verify-t33: ## Verify the console: static checks, component tests, axe and screenshots of every page
+	cd frontend && npm ci
+	@$(MAKE) --no-print-directory --jobs --keep-going --output-sync=target $(FRONTEND_CHECKS)
+	! grep -rn ": any" frontend/src
+	cd frontend && npx playwright install chromium && npm run e2e

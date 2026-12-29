@@ -8,7 +8,7 @@ forced_challenger:
   odds_factor: 100
 # The scripted demo, scripts/run_demo.py. It runs the normal pipelines in a folder of their own, with
 # a copy of config/ in which the values under overrides are replaced.
-console_url: null # Address that `make demo-open` opens for the console; null while there is no console
+console_url: http://127.0.0.1:5173 # Address of `make console`, which `make demo-open` opens; null skips it
 alert_wait_seconds: 120 # Longest wait for Prometheus to scrape a value and to evaluate the alerts
 modes:
   # The real data with the normal windows. Takes more than an hour.
