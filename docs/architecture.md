@@ -414,6 +414,19 @@ to its place and a message says so. All requests are in `src/api/`; components r
 the hooks in `src/hooks/`. The design is in
 [ADR-0056](decisions.md#adr-0056-the-console-looks-like-a-bank-ledger).
 
+A browser test follows a transaction through all of it. It has its own topics, schema, model and login:
+
+```mermaid
+flowchart LR
+    browser[Playwright browser] --> preview[Built console, port 4173]
+    preview -->|/api| api[API in the test process, port 4174]
+    replay[Replay of one fixture day] --> scorer[Scorer container]
+    scorer -->|decisions topic and table| api
+    api -->|verdict| labels[labels table]
+```
+
+[ADR-0057](decisions.md#adr-0057-the-browser-test-starts-its-own-backend) has the reasons.
+
 ![Live feed](images/console/live-feed-paper.png)
 
 ## Metrics

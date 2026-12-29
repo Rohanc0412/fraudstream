@@ -152,6 +152,8 @@ Purpose: map each concept to the file and function that implements it.
 | Theme of the console | `frontend/src/theme.css` | `@theme` | Removes Tailwind's scales; each colour has a light and a dark value |
 | No hard-coded styles | `frontend/eslint.config.js`, `frontend/src/theme.test.ts` | `no-unknown-classes` | The test shows that ESLint finds each way around the theme |
 | Accessibility and pictures | `frontend/e2e/console.spec.ts` | `answerApi` | axe on every page in both themes |
+| Review flow in the browser | `frontend/e2e/reviewFlow.spec.ts` | `readOpenCases` | From the live feed to the row in `labels`, with the real API |
+| Backend of that test | `tests/fixtures/review_backend.py` | `run_backend` | Own login, model, topics and schema; deletes them when stdin ends |
 | Verdicts kept out of training | `tests/integration/test_console_api.py` | `test_training_labels_*` | Contradicts 20 labels and compares the training rows |
 | One scoring path for stream and API | `serving/model_router.py` | `score_transaction` | Features, model choice, score, decision |
 | Demo steps and their checks | `scripts/demo_steps.py` | `Demo` | One method per step, `check` ends the demo on a failure |

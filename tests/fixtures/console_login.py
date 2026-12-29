@@ -1,23 +1,25 @@
 """The console's login for tests: an account, its settings and a client that has logged in."""
 
+import secrets
+
 import bcrypt
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from fraudstream.serving.api.auth import SESSION_COOKIE, create_session_token
-from fraudstream.settings import MIN_JWT_SECRET_LENGTH, ConsoleSettings
+from fraudstream.settings import ConsoleSettings
 
 USERNAME = "analyst"
 PASSWORD = "correct horse battery staple"  # noqa: S105 - of an account that exists only in tests
 
 
-def make_console_settings() -> ConsoleSettings:
-    """Settings of the test account, with the fastest hash that bcrypt offers."""
+def make_console_settings(password: str = PASSWORD) -> ConsoleSettings:
+    """Settings of the test account, with a new key and the fastest hash that bcrypt offers."""
     return ConsoleSettings(
         _env_file=None,
         console_username=USERNAME,
-        console_password_hash=bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt(4)).decode(),
-        console_jwt_secret="x" * MIN_JWT_SECRET_LENGTH,
+        console_password_hash=bcrypt.hashpw(password.encode(), bcrypt.gensalt(4)).decode(),
+        console_jwt_secret=secrets.token_hex(),
     )
 
 

@@ -60,6 +60,7 @@ Run `make help` for the full list.
 | `make verify-t31` | Check the reasons on a one-day replay; needs `make up` |
 | `make verify-t32` | Check the console API: login, decision stream, queue, verdicts and model status; needs `make up` |
 | `make verify-t33` | Check the console without services and take the pictures in `docs/images/console/` again |
+| `make verify-t34` | Check the console in a browser, also the way from a replay to a stored label; needs `make up`, but no champion and no `make api` |
 | `make verify-t31-latency` | Check that the latest steady p99 in `docs/results.md` is at most 20% above the first; by hand only, after `make load-test MODE=steady` |
 | `make train-baseline` | Train the baseline and log it to the MLflow server |
 | `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
@@ -69,7 +70,7 @@ Run `make help` for the full list.
 | `make down` | Stop the local services and keep their data |
 | `make down VOLUMES=1` | Stop them and **delete all their data**, also the models. `make down -v` only prints the version of Make |
 | `make verify-stack` | Run every check that needs running services |
-| `make verify-compose` | The same without Kubernetes, as the `parity` job in CI does |
+| `make verify-compose` | The same without Kubernetes and the browser, as the `parity` job in CI does |
 | `make verify-t17` | Compare the scorer's features with the batch builder's |
 | `make verify-t18` | Check the metrics, the Prometheus targets and the dashboard |
 | `make kind-up` | Create or update the local Kubernetes cluster and deploy everything to it |
@@ -357,6 +358,26 @@ in the Command Prompt before `npm run dev`.
 
 Decisions from before the reason codes have no reasons, and the console says so in the case.
 
+### Browser tests
+
+With `make up` running, in the Windows Command Prompt:
+
+```bat
+cd frontend
+npm ci
+npx playwright install chromium
+npm run build
+npx playwright test
+```
+
+The tests use the build in `frontend/dist`, so build again after a change. The review flow starts its
+own scorer and API with a new login, and deletes its data at the end. It never uses the login in `.env`
+or the decisions of the real scorer. `npx playwright test console` runs only the tests without services.
+
+After a failure, `frontend/test-results/` has a screenshot, a trace and `review-backend.log`. Open the
+trace with `npx playwright show-trace <path of trace.zip>`. In CI, they are in the artifact
+`playwright-results` of the job `e2e`.
+
 ## Ports
 
 The services listen on 127.0.0.1 only.
@@ -366,7 +387,8 @@ The services listen on 127.0.0.1 only.
 | 3000 | Grafana |
 | 4200 | Prefect |
 | 5000 | MLflow |
-| 4173 | Built console, only during `make verify-t33` |
+| 4173 | Built console, only during the browser tests |
+| 4174 | API of the review flow's browser test, only while it runs |
 | 5173 | Analyst console, `make console` |
 | 5432 | Postgres |
 | 6379 | Redis |
@@ -390,6 +412,7 @@ The services listen on 127.0.0.1 only.
 | `make api` fails, log has a `ValidationError` for `ConsoleSettings` | A `CONSOLE_` variable is missing or invalid | Add all three to `.env`, see [Environment variables](#environment-variables) |
 | `make kind-up` says `set CONSOLE_... in .env` | `.env` is older than the console | The same |
 | Login works, but the next request gets a 401 | The browser drops the secure cookie, because the page is neither HTTPS nor on this machine | Open the console through 127.0.0.1 or HTTPS |
+| Playwright says that `http://127.0.0.1:4173` is already used | A killed test run left its console server | End the `node` process on port 4173 |
 | `Port 5173 is already in use` | Another console or Vite server runs | Stop it. The port is fixed, because `make demo-open` opens it |
 | The console says that the API does not answer | The API is not on the address in `frontend/.env.development` | Run `make api`, or see [Console](#console) |
 | `open_alerts` is null | Prometheus does not answer | Run `make up` |

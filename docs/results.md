@@ -394,6 +394,9 @@ and Postgres, while 100 decisions per second were sent. One run.
 | Longest time between two frames in 3 s | 179 ms |
 | Built JavaScript | 426 kB, 135 kB with gzip |
 
+The 10 browser tests take 45 s with `npx playwright test` on that day and machine, 24 s of them for
+the replay of 324 transactions.
+
 Lowest contrast of each colour on the two backgrounds, computed from `frontend/src/theme.css`. WCAG
 AA asks for 4.5.
 

@@ -1,7 +1,8 @@
 """Run the scorer container on real services, isolated from the real scorer and from other tests.
 
 Each scorer has its own topics, consumer group, database schema, cards and model. The conftest.py
-files of tests/integration and tests/parity make the fixtures here available to their tests.
+files of tests/integration and tests/parity make the fixtures here available to their tests. The
+fixtures wrap context managers, which review_backend.py uses without pytest.
 """
 
 import os
@@ -18,6 +19,7 @@ import pytest
 from confluent_kafka import TopicPartition
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from pydantic import SecretStr
 
 from fraudstream.clients.kafka import (
     create_kafka_admin_client,
@@ -43,18 +45,26 @@ DOCKER_SECONDS = 120
 KAFKA_SECONDS = 30
 
 
-@pytest.fixture
-def temporary_schema(monkeypatch: pytest.MonkeyPatch) -> Iterator[Settings]:
-    """Settings whose Postgres connections, in this process, see only a new and empty schema."""
-    settings = Settings()
+@contextmanager
+def create_schema(settings: Settings) -> Iterator[Settings]:
+    """Settings whose Postgres connections see only a new and empty schema, until the block ends."""
     name = f"test_{uuid4().hex}"
     with create_postgres_connection(settings) as connection:
         connection.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(name)))
     dsn = make_conninfo(settings.postgres_dsn.get_secret_value(), options=f"-csearch_path={name}")
-    monkeypatch.setenv("POSTGRES_DSN", dsn)
-    yield Settings()
-    with create_postgres_connection(settings) as connection:
-        connection.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
+    try:
+        yield settings.model_copy(update={"postgres_dsn": SecretStr(dsn)})
+    finally:
+        with create_postgres_connection(settings) as connection:
+            connection.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
+
+
+@pytest.fixture
+def temporary_schema(monkeypatch: pytest.MonkeyPatch) -> Iterator[Settings]:
+    """Settings from create_schema, which code that reads the environment gets too."""
+    with create_schema(Settings()) as settings:
+        monkeypatch.setenv("POSTGRES_DSN", settings.postgres_dsn.get_secret_value())
+        yield settings
 
 
 def run_docker(*arguments: str, environment: dict[str, str] | None = None) -> str:
@@ -149,27 +159,36 @@ class Scorer(NamedTuple):
             consumer.close()
 
 
-@pytest.fixture(scope="module")
-def model_name(
-    clean: pd.DataFrame,
-    restored_mlflow_store: None,  # noqa: ARG001 - requested for its cleanup
-) -> Iterator[str]:
+@contextmanager
+def register_small_model(clean: pd.DataFrame) -> Iterator[str]:
     """A small model with two versions on the real MLflow server; the first is champion."""
     name = f"test-scorer-{uuid4().hex}"
     rows = compute_feature_table(clean.head(2_000))
     experiment_id = select_experiment(name, Settings().mlflow_tracking_uri)
     client = create_selected_store_client()
     tags = {"decline_threshold": "0.5", "review_threshold": "0.01"}
-    # Version 1 becomes the champion; version 2 is live only in tests that use challenger.
-    for tree_count in (20, 10):
-        params = {"num_boost_round": tree_count}
-        booster = fit_model(select_model_inputs(rows), rows["is_fraud"], params)
-        with mlflow.start_run(experiment_id=experiment_id):
-            training_pipeline.register.fn(booster, name, tags)
-    ModelAliases(client, name).bootstrap()
-    yield name
-    client.delete_registered_model(name)
-    client.delete_experiment(experiment_id)
+    try:
+        # Version 1 becomes the champion; version 2 is live only in tests that use challenger.
+        for tree_count in (20, 10):
+            params = {"num_boost_round": tree_count}
+            booster = fit_model(select_model_inputs(rows), rows["is_fraud"], params)
+            with mlflow.start_run(experiment_id=experiment_id):
+                training_pipeline.register.fn(booster, name, tags)
+        ModelAliases(client, name).bootstrap()
+        yield name
+    finally:
+        client.delete_experiment(experiment_id)
+        client.delete_registered_model(name)
+
+
+@pytest.fixture(scope="module")
+def model_name(
+    clean: pd.DataFrame,
+    restored_mlflow_store: None,  # noqa: ARG001 - requested for its cleanup
+) -> Iterator[str]:
+    """Name of a model from register_small_model, shared by the tests of a module."""
+    with register_small_model(clean) as name:
+        yield name
 
 
 @pytest.fixture
@@ -191,7 +210,7 @@ def start_scorer(
     Args:
         transactions: Every transaction that may be sent; their Redis keys are deleted at the end.
         model_name: Registered model to score with.
-        settings: Settings from temporary_schema.
+        settings: Settings from create_schema.
         redis_database: Number of the Redis database for card states.
         program: Python code to run instead of the scoring consumer's module.
 

@@ -22,7 +22,7 @@ KAGGLE := uv run kaggle
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
 	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26 verify-t27 \
 	verify-t28 verify-t28-stack verify-t29 verify-t30 verify-t31 \
-	verify-t31-latency verify-t32 verify-t33 demo demo-reset demo-open
+	verify-t31-latency verify-t32 verify-t33 verify-t34 demo demo-reset demo-open
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -222,9 +222,9 @@ baf-benchmark: ## Compare the champion with monthly retrainings on BAF, in docs/
 
 verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 verify-t25 verify-t28 verify-t29 verify-t33 ## Run every check that needs no running services
 
-verify-stack: verify-compose verify-t19 verify-t30 ## Run every check that needs running services
+verify-stack: verify-compose verify-t34 verify-t19 verify-t30 ## Run every check that needs running services
 
-verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 verify-t27 verify-t28-stack verify-t31 verify-t32 ## Run the checks of verify-stack that need no Kubernetes (needs make up and a champion)
+verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 verify-t27 verify-t28-stack verify-t31 verify-t32 ## Run the checks of verify-stack that need neither Kubernetes nor a browser (needs make up and a champion)
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -412,9 +412,15 @@ verify-t32: ## Verify the console API: login, decision stream, queue, labels and
 	docker compose build scorer
 	uv run pytest -q -m integration tests/integration/test_console_api.py
 
-# The browser tests answer /api themselves. They also take the pictures in docs/images/console.
+# These browser tests answer /api themselves. They also take the pictures in docs/images/console.
 verify-t33: ## Verify the console: static checks, component tests, axe and screenshots of every page
 	cd frontend && npm ci
 	@$(MAKE) --no-print-directory --jobs --keep-going --output-sync=target $(FRONTEND_CHECKS)
 	! grep -rn ": any" frontend/src
+	cd frontend && npx playwright install chromium && npm run e2e -- console.spec.ts
+
+# The review flow starts an API, a scorer and a login of its own, so it needs no champion.
+verify-t34: frontend/node_modules/.package-lock.json ## Verify the console in a browser, also from a replay to a stored label (needs make up)
+	docker compose build scorer
+	$(MAKE) --no-print-directory frontend-build
 	cd frontend && npx playwright install chromium && npm run e2e
