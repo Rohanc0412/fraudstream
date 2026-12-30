@@ -1116,13 +1116,17 @@ with fixed numbers.
 actionlint, hadolint and gitleaks have their versions in `.pre-commit-config.yaml` only. Actions are
 pinned to the commit of a release, because a tag can be moved to other code.
 
-`make audit-packages` ignores two vulnerabilities by name. Neither had a fixed release on 2026-12-24:
+`make audit-packages` ignores three vulnerabilities by name. None had a fixed release when it was added,
+the first two on 2026-12-24 and the third on 2026-12-30:
 
 - CVE-2026-92786 (LightGBM, high): a manipulated model file can write outside its memory while SHAP
   values are computed. The code computed none at that time. Since the reason codes it does;
   [ADR-0054](#adr-0054-three-shap-reasons-for-each-review-and-decline) has the new assessment.
 - CVE-2026-137940 (Pillow, medium): a manipulated image can crash a division of its pixels. Pillow is
   installed for Matplotlib, which MLflow needs, and the project opens no images.
+- GHSA-g75f-g53v-794x (bleach): `linkify` with `parse_email=True` needs seconds of CPU time for a long
+  text. bleach is installed only for development, for the Kaggle command that downloads the data. That
+  command calls `bleach.clean`, never `linkify`, and the project does not use bleach itself.
 
 ### Alternatives considered
 
@@ -1136,7 +1140,7 @@ pinned to the commit of a release, because a tag can be moved to other code.
 
 - A red job can be repeated locally with the target it names.
 - A vulnerability published tomorrow turns the `security` job red without any change to the code.
-- The two exceptions must be removed by hand when a fix is released.
+- The three exceptions must be removed by hand when a fix is released.
 - The `parity` job runs the stack tests one after another, so it is the slowest job.
 
 ### Verify remotely
