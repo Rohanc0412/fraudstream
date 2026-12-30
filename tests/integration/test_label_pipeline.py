@@ -1,6 +1,6 @@
 """Integration test: labels are released and joined by the real Postgres, in event time."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from threading import Event
 from unittest.mock import Mock
@@ -8,9 +8,7 @@ from unittest.mock import Mock
 import pandas as pd
 import psycopg
 import pytest
-from prefect.testing.utilities import prefect_test_harness
 
-from fraudstream.clients.postgres import apply_migrations, create_postgres_connection
 from fraudstream.data.event_models import DecisionEvent
 from fraudstream.monitoring.label_join import (
     LivePerformance,
@@ -24,7 +22,6 @@ from fraudstream.pipelines.event_time_schedule import follow_decisions
 from fraudstream.pipelines.label_pipeline import RUN_INTERVAL, label_pipeline
 from fraudstream.registry.model_loader import LoadedModel
 from fraudstream.serving.model_router import decide
-from fraudstream.settings import Settings
 from fraudstream.sim_clock import SimClock
 from fraudstream.streaming.transaction_replayer import load_label_delay, write_labels
 from tests.fixtures.stored_decisions import insert_decisions
@@ -50,22 +47,6 @@ def score_perfectly(is_fraud: bool) -> float:
 def approve_everything(_is_fraud: bool) -> float:
     """Stub of a model that never suspects anything."""
     return 0.0
-
-
-@pytest.fixture
-def connection(temporary_schema: Settings) -> Iterator[psycopg.Connection]:
-    """Connection to empty tables of its own."""
-    with create_postgres_connection(temporary_schema) as connection:
-        apply_migrations(connection)
-        connection.commit()
-        yield connection
-
-
-@pytest.fixture(scope="module")
-def prefect_server() -> Iterator[None]:
-    """A Prefect server with a temporary database, so runs stay out of the developer's own."""
-    with prefect_test_harness():
-        yield
 
 
 def store_decisions(

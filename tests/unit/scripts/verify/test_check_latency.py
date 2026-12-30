@@ -53,6 +53,25 @@ def test_main_latest_run_above_limit_exits(tmp_path: Path) -> None:
         main(write_results(tmp_path, *rows))
 
 
+def test_main_new_machine_compares_with_its_own_first_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = [make_row("steady", p99) for p99 in ("40 ms", "90 ms")]
+    new = [make_row("steady", p99, "more memory") for p99 in ("30 ms", "35 ms")]
+
+    main(write_results(tmp_path, *old, *new))
+
+    assert "limit 36.0 ms" in capsys.readouterr().out
+
+
+def test_main_new_machine_slower_than_its_first_run_exits(tmp_path: Path) -> None:
+    # Within the limit of the old machine, 48 ms, but not of the new one.
+    new = [make_row("steady", p99, "more memory") for p99 in ("30 ms", "37 ms")]
+
+    with pytest.raises(SystemExit, match="too slow"):
+        main(write_results(tmp_path, make_row("steady", "40 ms"), *new))
+
+
 @pytest.mark.parametrize(
     "later", [[], [make_row("steady", "41 ms", "desktop")], [make_row("capacity", "7.50 s")]]
 )

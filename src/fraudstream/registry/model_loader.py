@@ -5,7 +5,7 @@ version, which upholds the rule that thresholds are tags of the model version. M
 models from the store that this process has selected, so the client must belong to the same store.
 """
 
-from threading import Event
+from threading import Event, Thread
 from typing import NamedTuple
 
 import lightgbm as lgb
@@ -112,10 +112,7 @@ def load_alias(client: MlflowClient, model_name: str, alias: str) -> LoadedModel
         ModelRegistryError: If the alias is not set or its version lacks a threshold.
     """
     # Looked up once, so an alias that moves now cannot mix the parts of two versions.
-    version = ModelAliases(client, model_name).get(alias)
-    if version is None:
-        raise ModelRegistryError(f"{model_name} has no {alias}")
-    return load_version(client, model_name, version)
+    return load_version(client, model_name, ModelAliases(client, model_name).require(alias))
 
 
 def load_baseline(client: MlflowClient, model_name: str) -> Baseline:
@@ -131,9 +128,7 @@ def load_baseline(client: MlflowClient, model_name: str) -> Baseline:
     Raises:
         ModelRegistryError: If there is no champion, or it was trained before the rate was stored.
     """
-    version = ModelAliases(client, model_name).get(CHAMPION)
-    if version is None:
-        raise ModelRegistryError(f"{model_name} has no {CHAMPION}")
+    version = ModelAliases(client, model_name).require(CHAMPION)
     tags = client.get_model_version(model_name, version).tags
     if CAPTURE_RATE_TAG not in tags:
         raise ModelRegistryError(f"{model_name} version {version} has no {CAPTURE_RATE_TAG}")
@@ -182,9 +177,7 @@ class LiveModelWatcher:
                 stay as they were.
         """
         aliases = ModelAliases(self._client, self._model_name)
-        champion_version, challenger_version = aliases.get(CHAMPION), aliases.get(CHALLENGER)
-        if champion_version is None:
-            raise ModelRegistryError(f"{self._model_name} has no {CHAMPION}")
+        champion_version, challenger_version = aliases.require(CHAMPION), aliases.get(CHALLENGER)
         challenger = None
         if challenger_version is not None:
             try:
@@ -204,6 +197,16 @@ class LiveModelWatcher:
                 },
             )
         self._models = models
+
+    def start(self, interval_seconds: float, stop: Event) -> None:
+        """Call run in a thread of its own.
+
+        Args:
+            interval_seconds: Real time between two looks at the aliases.
+            stop: Set it to end the thread.
+        """
+        # A daemon, so that a slow call to MLflow does not delay the exit.
+        Thread(target=self.run, args=(interval_seconds, stop), daemon=True).start()
 
     def run(self, interval_seconds: float, stop: Event) -> None:
         """Refresh the models at a fixed interval until told to stop.

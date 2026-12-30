@@ -165,6 +165,23 @@ services:
         - -c
         - import urllib.request as r; r.urlopen('http://127.0.0.1:8000/healthz', timeout=4)
 
+  # The analyst console. It shares the profile of the API, which it needs (`make console-container`).
+  frontend:
+    profiles: [api]
+    build:
+      context: .
+      dockerfile: deploy/docker/frontend.Dockerfile
+    environment:
+      API_ADDRESS: api:8000
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+
   prefect:
     image: prefecthq/prefect:3.9.8-python3.12
     command: [prefect, server, start, --host, 0.0.0.0]

@@ -222,6 +222,19 @@ def test_refresh_broken_champion_raises_and_keeps_models(
 
 
 @pytest.mark.unit
+def test_start_refreshes_without_blocking(
+    watcher: LiveModelWatcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stop, is_refreshed = Event(), Event()
+    monkeypatch.setattr(watcher, "refresh", is_refreshed.set)
+
+    watcher.start(0.001, stop)
+
+    assert is_refreshed.wait(5)
+    stop.set()
+
+
+@pytest.mark.unit
 def test_run_failing_refresh_tries_again(
     watcher: LiveModelWatcher, monkeypatch: pytest.MonkeyPatch
 ) -> None:

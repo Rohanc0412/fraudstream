@@ -323,9 +323,16 @@ peak can be missed. Recovery is the time from the end of the replay until the la
 | 2026-12-24 | steady | 1 | 100 per second | `sparkov`, `replay` | 600 s | 1 | 100 | 18 ms | 43 ms | 2 | 0.0 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
 | 2026-12-24 | scale-out | 3 | 1000 waiting | `sparkov`, `replay` | 600 s | 1 | 422 | 392 ms | 7.42 s | 994 | 5.4 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
 | 2026-12-27 | steady | 1 | 100 per second | `sparkov`, `replay` | 600 s | 3 | 100 | 25 ms | 8.79 s | 795 | 0.0 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
+| 2026-12-29 | steady | 1 | 100 per second | `sparkov`, `replay` | 600 s | 3 | 100 | 26 ms | 185 ms | 24 | 0.0 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
+| 2026-12-29 | steady | 1 | 100 per second | `sparkov`, `replay` | 600 s | 3 | 100 | 17 ms | 30 ms | 2 | 0.0 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 23.5 GiB for containers, Windows 11 |
+| 2026-12-29 | steady | 1 | 100 per second | `sparkov`, `replay` | 600 s | 3 | 100 | 17 ms | 30 ms | 3 | 0.0 s | Intel(R) Core(TM) i9-14900HX, 32 threads, 23.5 GiB for containers, Windows 11 |
 
-Two other projects were running on the machine during the steady run of 2026-12-27.
-Re-measure on a quiet machine with `make load-test MODE=steady` then `make verify-t31-latency`.
+Two other projects were running on the machine during the steady run of 2026-12-27. In the first one
+of 2026-12-29, the whole machine was slower than on 2026-12-24, also with the old code; see
+[Reason codes](#reason-codes). The other two came after a restart of Docker with more memory, and
+after the scorer stopped [reading the categories for each event](#categories-read-once). The first of
+these two is now the reference of `make verify-t31-latency`. The limit is 36 ms, 20% above its 30 ms,
+and the second one is within it.
 
 In the steady run of 2026-12-24, the median is 18 ms and the p99 is 43 ms. No scrape saw more than 2
 waiting events, so almost no time is spent in the queue. The p99 of single minutes was between 30
@@ -367,9 +374,37 @@ Steady runs of 60 s with the scorer from before this change and the new one, in 
 The old scorer alone varied between 64 and 219 ms at 100 per second. In a run of 600 s it fell behind
 and reached 29.81 s. CPU time per event was about equal: 6.8 ms before, 6.3 and 7.1 ms after.
 
-The p99 at the steady load of 100 per second is still to be measured on a quiet machine. The run in
-the [load test](#load-test) table reached 8.79 s, far above the limit of 51.6 ms (20% above the 43 ms
-of 2026-12-24), so `make verify-t31-latency` fails until there is a better run.
+The first steady run of 2026-12-29 in the [load test](#load-test) table reached a p99 of 185 ms. The
+limit was 51.6 ms, 20% above the 43 ms of 2026-12-24. The reason codes are not the reason. At that
+time, scorers of three commits took turns with 2,500 events of the test fixture at full speed, with
+the champion of 1,406 trees, version 3:
+
+| Scorer | Events/s | CPU time per event |
+| --- | --- | --- |
+| Commit `e07ed2c`, 2026-12-24, two runs | 100, 99 | 6.0 ms, 6.2 ms |
+| Commit `8dff637`, before the reason codes, one run | 100 | 6.1 ms |
+| With reason codes and console, two runs | 101, 98 | 6.2 ms, 6.2 ms |
+
+On 2026-12-24, one scorer sustained 159 events per second. After a restart of Docker on 2026-12-29,
+the same code sustained 159 to 163 again, so the machine was slow and not the scorer. What slowed it
+down is not known.
+
+The next two steady runs of 2026-12-29 both reached a p99 of 30 ms. They had 23.5 GiB for containers,
+all earlier ones 15.5 GiB, so they are only compared with each other.
+
+### Categories read once
+
+Until 2026-12-29, the scorer read and parsed `config/categories.yaml` again for each transaction.
+Measured that day with the champion of 1,406 trees, version 3. The old and the new scorer took turns
+in capacity runs of 60 s with the test fixture, two runs each:
+
+| Scorer | Events/s | CPU time of the run |
+| --- | --- | --- |
+| Reads the file for each transaction | 163, 159 | 36.6 s, 36.4 s |
+| Reads it once | 178, 176 | 33.7 s, 33.7 s |
+
+On Windows, outside the container, the mean time to score one of 300 transactions fell from 5.3 ms to
+3.2 ms.
 
 ## Review queue
 
@@ -396,6 +431,15 @@ and Postgres, while 100 decisions per second were sent. One run.
 
 The 10 browser tests take 45 s with `npx playwright test` on that day and machine, 24 s of them for
 the replay of 324 transactions.
+
+The console container, measured on 2026-12-28 on the same machine. Single runs.
+
+| Measurement | Value |
+| --- | --- |
+| Size of the image | 30.8 MB |
+| Memory when idle | 4 MiB |
+| 10 browser tests through the Ingress of kind, with the API restarted twice | 74 s |
+| Failed requests of 347 through the Ingress while the API and the console were restarted | 0 |
 
 Lowest contrast of each colour on the two backgrounds, computed from `frontend/src/theme.css`. WCAG
 AA asks for 4.5.
@@ -699,8 +743,15 @@ The capture after the rollout covers only fraud that the new model decided itsel
   days are the cooldown between them.
 - On 2026-12-26, `make verify-t30` ran `fast` four times in a row, three on empty volumes and one after
   `make demo-reset`: 13.1, 13.1, 13.1 and 12.8 minutes. The reset took less than 10 seconds.
+- On 2026-12-29, five runs of `fast` took 14.4, 14.7, 14.0, 16.6 and 16.8 minutes. All steps passed,
+  but `make verify-t30` failed twice on its limit of 15 minutes. The clean days are sent at about 173
+  events per second, more than the 100 that one scorer handled on that day
+  ([Reason codes](#reason-codes)), so the demo waits for the scorer.
+- Later on 2026-12-29, after the restart of Docker and with the
+  [categories read once](#categories-read-once), `make verify-t30` passed. Its four runs of `fast` took
+  12.0, 11.8, 12.0 and 11.5 minutes.
 
 | Mode | Date | Alert to 100%, simulated | Alert to 100%, real | Trainings | Capture before | Lowest capture | Capture after | Rollback of the bad model | Whole demo | Machine |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `fast` | 2026-12-26 | 26.9 days | 5.5 min | 2 | 1.00 | 0.02 | 0.95 | `decline_rate` | 12.8 min | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
+| `fast` | 2026-12-29 | 27.2 days | 5.2 min | 2 | 1.00 | 0.02 | 0.95 | `decline_rate` | 11.5 min | Intel(R) Core(TM) i9-14900HX, 32 threads, 23.5 GiB for containers, Windows 11 |
 | `full` | 2026-12-26 | 40.3 days | 21.3 min | 2 | 0.96 | 0.03 | 0.67 | `decline_rate` | 69.8 min | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |

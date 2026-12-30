@@ -15,9 +15,7 @@ import psycopg
 import pytest
 import yaml
 from mlflow import MlflowClient
-from prefect.testing.utilities import prefect_test_harness
 
-from fraudstream.clients.postgres import apply_migrations, create_postgres_connection
 from fraudstream.data.event_models import DecisionEvent
 from fraudstream.data.time_split import RecentWindow
 from fraudstream.features.batch_feature_builder import compute_feature_table
@@ -35,7 +33,6 @@ from fraudstream.pipelines.label_pipeline import label_pipeline
 from fraudstream.registry.model_aliases import ModelAliases
 from fraudstream.registry.model_loader import LoadedModel, load_baseline, load_version, score
 from fraudstream.serving.model_router import decide
-from fraudstream.settings import Settings
 from fraudstream.sim_clock import SimClock
 from fraudstream.simulation.drift_injectors import (
     TACTIC_SHIFT,
@@ -90,22 +87,6 @@ def champion(clean: pd.DataFrame, model_name: str) -> LoadedModel:
         version = training.register.fn(booster, model_name, tags)
     ModelAliases(client, model_name).promote(version)
     return load_version(client, model_name, version)
-
-
-@pytest.fixture
-def connection(temporary_schema: Settings) -> Iterator[psycopg.Connection]:
-    """Connection to empty tables of its own."""
-    with create_postgres_connection(temporary_schema) as connection:
-        apply_migrations(connection)
-        connection.commit()
-        yield connection
-
-
-@pytest.fixture(scope="module")
-def prefect_server() -> Iterator[None]:
-    """A Prefect server with a temporary database, so runs stay out of the developer's own."""
-    with prefect_test_harness():
-        yield
 
 
 @pytest.fixture(scope="module")

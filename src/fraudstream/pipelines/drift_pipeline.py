@@ -164,9 +164,7 @@ def drift_pipeline(
     settings = Settings()
     model_name = model_name or load_model_config().registered_model_name
     client = select_server(settings)
-    version = ModelAliases(client, model_name).get(CHAMPION)
-    if version is None:
-        raise ModelRegistryError(f"{model_name} has no {CHAMPION}")
+    version = ModelAliases(client, model_name).require(CHAMPION)
 
     reference = load_reference(client, model_name, version)
     with create_postgres_connection(settings) as connection:

@@ -120,7 +120,7 @@ def test_application_start_loads_models_and_stop_ends_watcher(
         def __init__(self, *_arguments: object) -> None:
             """Accept the arguments of the real one."""
 
-        def run(self, _interval: float, stop: Any) -> None:
+        def start(self, _interval: float, stop: Any) -> None:
             """Keep the event that ends the thread."""
             stops.append(stop)
 

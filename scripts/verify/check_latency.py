@@ -1,8 +1,9 @@
-"""Fail if the scorer has become slower than the first steady load test in docs/results.md.
+"""Fail if the scorer has become slower than its reference load test in docs/results.md.
 
-It measures nothing. It compares two rows of the load test table: the first one of the mode steady,
-which is the reference, and the latest one with the same setup and machine. Run
-`make load-test MODE=steady` first; it adds that row. The limit is load_test.max_p99_increase in
+It measures nothing. It compares two rows of the load test table: the latest one of the mode steady,
+and the first one with the same setup and machine, which is the reference. After a change of the
+machine, such as its memory for containers, the next run is therefore the new reference. Run
+`make load-test MODE=steady` first; it adds a row. The limit is load_test.max_p99_increase in
 config/monitoring.yaml.
 
 Usage: uv run python -m scripts.verify.check_latency [--results PATH]
@@ -78,7 +79,7 @@ def parse_latency(text: str) -> float:
 
 
 def compare_latency(rows: Sequence[dict[str, str]], max_increase: float) -> tuple[bool, str]:
-    """Compare the latest steady run with the first one.
+    """Compare the latest steady run with the first one of the same setup and machine.
 
     Args:
         rows: Output of read_steady_rows.
@@ -88,12 +89,12 @@ def compare_latency(rows: Sequence[dict[str, str]], max_increase: float) -> tupl
         Whether the p99 is within the limit, and a sentence with the numbers.
 
     Raises:
-        LoadTestError: If there is no later run with the setup of the first one.
+        LoadTestError: If the latest run is the only one with its setup and machine.
     """
-    comparable = [row for row in rows if all(row[name] == rows[0][name] for name in SETUP_COLUMNS)]
+    comparable = [row for row in rows if all(row[name] == rows[-1][name] for name in SETUP_COLUMNS)]
     if len(comparable) < 2:
         raise LoadTestError(
-            "there is no second steady run with the setup and machine of the first one; "
+            "there is no second steady run with the setup and machine of the latest one; "
             "run make load-test MODE=steady"
         )
     first, latest = comparable[0], comparable[-1]

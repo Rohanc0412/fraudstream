@@ -24,6 +24,19 @@ def test_get_unset_alias_returns_none(aliases: ModelAliases) -> None:
 
 
 @pytest.mark.unit
+def test_require_unset_alias_raises(aliases: ModelAliases) -> None:
+    with pytest.raises(ModelRegistryError, match="has no champion"):
+        aliases.require(CHAMPION)
+
+
+@pytest.mark.unit
+def test_require_set_alias_returns_version(aliases: ModelAliases) -> None:
+    aliases.promote("2")
+
+    assert aliases.require(CHAMPION) == "2"
+
+
+@pytest.mark.unit
 def test_bootstrap_without_champion_uses_first_version(aliases: ModelAliases) -> None:
     assert aliases.bootstrap() == "1"
     assert aliases.get(CHAMPION) == "1"

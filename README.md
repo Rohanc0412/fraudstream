@@ -14,7 +14,8 @@ live decisions and the review queue.
 
 **Latency:** at a steady 100 events per second, a decision takes 18 ms (p50) and 43 ms (p99) from
 sending the transaction to the stored decision. One scorer sustains 159 events per second, three
-sustain 422. These are 10-minute runs on a laptop; see [Load test](docs/results.md#load-test).
+sustain 422. These are 10-minute runs on a laptop on 2026-12-24. The p99 of later
+runs was between 30 ms and 8.79 s, depending on what else ran; see [Load test](docs/results.md#load-test).
 
 ![A flagged transaction in the analyst console](docs/images/console/case-paper.png)
 
@@ -39,10 +40,9 @@ make train                 # tune, train, register and gate a model
 make topics                # create the Kafka topics
 make migrate               # create the database tables
 make scorer                # start the scoring consumer
-make api                   # start the HTTP API on port 8002
-make console               # start the analyst console on port 5173
+make console-container     # start the HTTP API on port 8002 and the analyst console on port 8081
 uv run python -m fraudstream.streaming.transaction_replayer --end 2020-07-02  # replay one day
-make demo FAST=1           # show drift, retraining, rollout and rollback in under 15 minutes
+make demo FAST=1           # show drift, retraining, rollout and rollback in 12 to 17 minutes
 make load-test             # measure the scorer's throughput for 10 minutes
 make load-test MODE=steady # measure the latency at 100 events per second
 make kind-up               # or run everything in a local Kubernetes cluster (needs kind, kubectl)

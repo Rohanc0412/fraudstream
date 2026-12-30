@@ -70,7 +70,7 @@ Purpose: map each concept to the file and function that implements it.
 | Isolated scorer for tests | `tests/fixtures/isolated_scorer.py` | `start_scorer` | Own topics, schema, cards and model |
 | Stored decisions for tests | `tests/fixtures/stored_decisions.py` | `insert_decisions` | The scorer's own insert and row, in one batch |
 | Distance to merchant | `features/feature_engineering.py` | `compute_haversine_km` | Haversine formula |
-| Model inputs | `features/feature_engineering.py` | `select_model_inputs` | Fixed column order and category levels |
+| Model inputs | `features/feature_engineering.py` | `select_model_inputs` | Fixed column order and category levels, read from the config once |
 | Training pipeline | `pipelines/training_pipeline.py` | `training_pipeline` | Prefect flow of eight tasks |
 | Hyperparameter search | `training/hyperparameter_tuning.py` | `tune` | Optuna; a child run per trial |
 | Early stopping | `training/hyperparameter_tuning.py` | `fit_with_early_stopping` | Stops on PR-AUC of `val` |
@@ -136,6 +136,11 @@ Purpose: map each concept to the file and function that implements it.
 | Pod security | `deploy/k8s/base/restricted-pods.yaml` | JSON patch | One patch for every workload |
 | Autoscaling | `deploy/k8s/base/scorer.yaml` | `HorizontalPodAutoscaler` | 70% CPU, at most one pod per partition |
 | Scraping a changing number of scorers | `observability/prometheus/prometheus.yml`, `deploy/k8s/base/prometheus.yml` | `dns_sd_configs` | One DNS address per container or pod |
+| Console container | `deploy/docker/frontend.Dockerfile` | `build` stage | Node builds once for both architectures, nginx serves |
+| Forwarding to the API | `frontend/nginx.conf.template` | `location /api/` | Unbuffered, only `/api`; looks the API's address up again |
+| Ingress of the console | `deploy/k8s/overlays/kind/ingress.yaml` | `Ingress` | Contour, on port 8088 of the host |
+| Rollout without failed requests | `deploy/k8s/base/api.yaml` | `preStop` | The old pod serves until no request is sent to it |
+| Unbuffered stream | `tests/integration/test_console_container.py` | `test_stream_*` | Each event must arrive before the next one is sent |
 | Deployment test | `tests/e2e/test_kind_cluster.py` | `test_replayed_day_*` | Replay Job, then counts rows in Postgres |
 | API application | `serving/api/app.py` | `create_app` | FastAPI; loads the models at startup |
 | Scoring over HTTP | `serving/api/scoring_routes.py` | `answer_score` | Reads the card state, stores nothing |
@@ -154,6 +159,7 @@ Purpose: map each concept to the file and function that implements it.
 | Accessibility and pictures | `frontend/e2e/console.spec.ts` | `answerApi` | axe on every page in both themes |
 | Review flow in the browser | `frontend/e2e/reviewFlow.spec.ts` | `readOpenCases` | From the live feed to the row in `labels`, with the real API |
 | Backend of that test | `tests/fixtures/review_backend.py` | `run_backend` | Own login, model, topics and schema; deletes them when stdin ends |
+| Its replacement on kind | `tests/fixtures/kind_review_backend.py` | `use_cluster` | Temporary login in the Secret, then the old one again |
 | Verdicts kept out of training | `tests/integration/test_console_api.py` | `test_training_labels_*` | Contradicts 20 labels and compares the training rows |
 | One scoring path for stream and API | `serving/model_router.py` | `score_transaction` | Features, model choice, score, decision |
 | Demo steps and their checks | `scripts/demo_steps.py` | `Demo` | One method per step, `check` ends the demo on a failure |
@@ -164,7 +170,7 @@ Purpose: map each concept to the file and function that implements it.
 | Demo result | `scripts/demo_results.py` | `write_result` | One row per mode in `docs/results.md` |
 | Load test of the stream | `scripts/run_load_test.py` | `limit_backlog` | Pauses the replay at a fixed lag |
 | Latency at a steady load | `scripts/run_load_test.py` | `pace_events` | One due time per event |
-| Latency check | `scripts/verify/check_latency.py` | `compare_latency` | Latest steady run in `docs/results.md` against the first |
+| Latency check | `scripts/verify/check_latency.py` | `compare_latency` | Latest steady run in `docs/results.md` against the first on the same machine |
 | Several scorers in one group | `scripts/scorer_group.py` | `scaled_scorers` | `docker compose up --scale`, then back to one |
 | Load test results | `scripts/prometheus_queries.py` | `measure` | The dashboard's queries over the whole run |
 | Repeatable replays | `streaming/transaction_replayer.py` | `assign_new_ids` | New transaction and card IDs per run |

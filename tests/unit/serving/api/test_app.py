@@ -41,9 +41,10 @@ def test_application_start_opens_console_before_scorer(monkeypatch: pytest.Monke
 
 # POST /score has no login, so nothing outside this machine may reach it.
 @pytest.mark.unit
-def test_compose_publishes_api_on_loopback_only() -> None:
+def test_compose_publishes_api_and_console_on_loopback_only() -> None:
     compose = Path(__file__).parents[4] / "docker-compose.yml"
 
     services = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]
 
     assert services["api"]["ports"] == ["127.0.0.1:8002:8000"]
+    assert services["frontend"]["ports"] == ["127.0.0.1:8081:8080"]

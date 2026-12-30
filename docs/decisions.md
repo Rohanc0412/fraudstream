@@ -1103,7 +1103,7 @@ with `docker compose run`, calls rpk with `docker compose exec` and loads models
 | `commit-lint` | `check_commit_message.py --commits`, the rules of the commit-msg hook, on pull requests |
 | `test` | `make test` with the 80% floor; the coverage summary is on the run's page and an artifact |
 | `parity` | `make verify-t08`, then `make up`, `make train-fixture` and `make verify-compose` |
-| `e2e` | `make up` and `make verify-t34`; an artifact with traces after a failure |
+| `e2e` | `make verify-t33`, then `make up` and `make verify-t34`; an artifact with traces after a failure |
 | `smoke-train` | `make train-smoke` |
 
 `make verify-compose` is `make verify-stack` without the checks that need Kubernetes or a
@@ -1129,7 +1129,7 @@ pinned to the commit of a release, because a tag can be moved to other code.
 - GitHub's `services:` for Redis, Redpanda and Postgres: starts them without a step of ours, but
   repeats their images and settings from `docker-compose.yml`, and the tests need Compose anyway.
 - The kind check in CI: covers the manifests too, but takes more time and memory. `make verify-t19`
-  stays local.
+  and `make verify-t35` stay local.
 - `pip-audit` as a warning only: never blocks a merge, but a new vulnerability would go unnoticed.
 
 ### Consequences
@@ -1898,7 +1898,10 @@ part per feature.
   ends in `(lowers the risk)`.
 - The texts are format strings in `config/reason_text.yaml`. Each is tried at the start, so a mistake
   there stops the scorer before its first transaction, not at the first decline.
-- `make verify-t31-latency` compares the latest steady run in `docs/results.md` with the first one.
+- `make verify-t31-latency` compares the latest steady run in `docs/results.md` with the first one on
+  the same machine. Changed on 2026-12-29: until then, the first row of the table was the reference,
+  so after Docker got more memory, new runs were ignored. The first run after such a change is now the
+  reference, and nothing compares it with the runs before the change.
   It is run by hand, like the load tests, and is not part of `make verify`, `make verify-stack` or
   CI: the result depends on the machine and on what else runs there.
 
@@ -2047,7 +2050,8 @@ everything the same weight.
 - The status bar is missing on the login page, because the API gives the status only to a session.
 - There is no logout, because the API has none.
 - The pictures differ slightly between operating systems, so take them on one machine.
-- The console runs with Vite on the host. A container and its proxy are still to be built.
+- `make console` runs Vite on the host. The container is in
+  [ADR-0058](#adr-0058-nginx-serves-the-console-and-contour-the-ingress).
 - ESLint 9 gets no more updates. Change to 10 when eslint-plugin-jsx-a11y supports it.
 
 ## ADR-0057: The browser test starts its own backend
@@ -2071,7 +2075,8 @@ topics and tables, and need a trained champion. A test there would put verdicts 
   end a process on Windows without any clean-up.
 - **The replay takes about 24 seconds**, one simulated hour per second. The stream sends only new
   decisions, so the replay must outlast the connection of the page.
-- **A CI job of its own**, `e2e`. It runs beside `parity`, which is the slowest job already.
+- **A CI job of its own**, `e2e`. It runs beside `parity`, which is the slowest job already. It starts
+  with `make verify-t33`, the only job that lints the console and runs its component tests.
 
 ### Alternatives considered
 
@@ -2089,3 +2094,49 @@ topics and tables, and need a trained champion. A test there would put verdicts 
 - Redpanda removes the empty consumer groups of a run by itself after some minutes. MLflow keeps the
   deleted experiment in its trash, as after the other integration tests.
 - A trace has the password of its run, which is worthless afterwards.
+
+## ADR-0058: nginx serves the console, and Contour the Ingress
+
+### Context
+
+The console needs a container for Docker Compose and Kubernetes. The session cookie belongs to one
+origin, the decision stream must not wait in a buffer, and `POST /score` has no login. kind has no
+ingress controller.
+
+### Decision
+
+- **One origin.** nginx serves the build and forwards `/api/` to the API with `proxy_buffering off`.
+  No other path is forwarded.
+- **The address of the API is a variable**, `API_ADDRESS`, because Compose and Kubernetes name it
+  differently. nginx looks it up every 5 seconds; otherwise, it would keep the address of a container
+  that has been replaced.
+- **No reused connections to the API.** uvicorn closes idle ones after 5 seconds. nginx could pick
+  one at that moment, and a verdict would fail.
+- **The official nginx image as user 101.** Only `/tmp` is written, so the root file system can be
+  read-only. The build runs on the CPU of the builder, because its result is the same for all.
+- **Contour for the Ingress**, in `overlays/kind` only. The Ingress leads to nginx, not to the API,
+  so the rule about `/api` exists once. Port 80 of the node is port 8088 on 127.0.0.1.
+- **The browser test of ADR-0057 also runs on kind**, against the scorer, API and tables of the
+  cluster. The password behind the hash in `.env` is unknown, so the test puts a login of its own into
+  the Secret and restores the old one at the end.
+- **A stopped pod serves for 5 more seconds.** The browser test showed that requests got a 502 while
+  a restarted API was replaced: the Service still led to the old pod, which had stopped listening.
+
+### Alternatives considered
+
+- The unprivileged nginx image: nothing to configure for the user, but its newest 1.30 release was
+  three versions behind.
+- The API serves the files: no proxy at all, but a new image of the API for each change of the console.
+- ingress-nginx: the best known controller, but it is retired and gets no more fixes.
+- `kubectl port-forward` to the console: no controller, but nothing of the Ingress would be tested.
+
+### Consequences
+
+- kind publishes ports only for a new cluster. `make kind-up` therefore stops at an older one and asks
+  for `make kind-down`, instead of deleting it by itself.
+- FastAPI also sends `X-Accel-Buffering: no`, and nginx passes chunks on even with buffering. The
+  setting alone is therefore not what the stream test proves; the test fails if events are held back,
+  as with gzip on the stream.
+- The fixture replay on kind takes 24 seconds instead of one, so that a browser can watch it. It
+  replays 2019-02-22, because 2019-02-20, its earlier day, has no fraud to review.
+- Without HTTPS, the console works only on this machine, because the session cookie is secure.

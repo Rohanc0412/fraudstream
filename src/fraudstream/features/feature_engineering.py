@@ -35,6 +35,8 @@ WINDOWS = {
 LONGEST_WINDOW = max(WINDOWS.values())
 NO_PRIOR_EVENT = -1.0
 NEUTRAL_AMOUNT_RATIO = 1.0
+# Made once, because the scorer needs it for every transaction.
+CATEGORY_TYPE = pd.CategoricalDtype(load_categories())
 
 # Keys of compute_features in output order, which is the column order a model is trained on.
 FEATURE_NAMES = (
@@ -225,7 +227,7 @@ def to_category_column(categories: "pd.Series[str]") -> "pd.Series[pd.Categorica
         A categorical column that always has every category in config/categories.yaml, whichever
         ones occur, so the codes behind the names never change.
     """
-    return categories.astype(pd.CategoricalDtype(load_categories()))
+    return categories.astype(CATEGORY_TYPE)
 
 
 def select_model_inputs(features: pd.DataFrame) -> pd.DataFrame:

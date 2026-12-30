@@ -4,6 +4,8 @@ The order matters: the services first, then the Jobs that create topics and tabl
 in MLflow, and last the scorer, which stops at once if any of them is missing. The host trains the
 first champion on the test fixture, because no image contains the training packages.
 
+KIND_CLUSTER_NAME names the cluster, as for kind itself; the default is fraudstream.
+
 Usage: uv run python scripts/kind_up.py (needs Docker, kind, kubectl and .env)
 """
 
@@ -31,12 +33,16 @@ from fraudstream.training.train_baseline import load_model_config
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFESTS = REPO_ROOT / "deploy" / "k8s"
 OVERLAY = MANIFESTS / "overlays" / "kind"
-CLUSTER = "fraudstream"
+CLUSTER = os.environ.get("KIND_CLUSTER_NAME", "fraudstream")
 # Named in every kubectl call, so that no other cluster is ever changed.
 CONTEXT = f"kind-{CLUSTER}"
 NAMESPACE = "fraudstream"
-IMAGES = ("scorer", "api", "mlflow")
+IMAGES = ("scorer", "api", "mlflow", "frontend")
 IMAGE_TAG = "kind"
+
+# Port of the node on which the ingress controller listens, see kind-cluster.yaml.
+INGRESS_PORT = "80/tcp"
+INGRESS_NAMESPACE = "projectcontour"
 
 STEP_LABEL = "fraudstream/step"
 SETUP, APPLICATION, FIXTURE_REPLAY = "setup", "application", "fixture-replay"
@@ -97,7 +103,11 @@ def kubectl(*arguments: str, stdin: str | None = None) -> str:
 
 
 def create_cluster() -> None:
-    """Create the kind cluster unless it exists."""
+    """Create the kind cluster unless it exists.
+
+    Raises:
+        RuntimeError: If it exists, but was made before the console had an address on this machine.
+    """
     clusters = subprocess.run(
         ["kind", "get", "clusters"],  # noqa: S607
         check=True,
@@ -105,7 +115,33 @@ def create_cluster() -> None:
         encoding="utf-8",
     ).stdout.split()
     if CLUSTER not in clusters:
-        run("kind", "create", "cluster", f"--config={MANIFESTS / 'kind-cluster.yaml'}")
+        run(
+            "kind", "create", "cluster", f"--name={CLUSTER}",
+            f"--config={MANIFESTS / 'kind-cluster.yaml'}",
+        )  # fmt: skip
+    elif INGRESS_PORT not in read_published_ports():
+        raise RuntimeError(
+            f"the cluster {CLUSTER} does not publish the port of the console, and kind can only do "
+            "that for a new cluster; make kind-down deletes the old one with all its data"
+        )
+
+
+def read_published_ports() -> dict[str, Any]:
+    """Read which ports of the cluster's node are reachable from this machine.
+
+    Returns:
+        Addresses on this machine by port of the node, such as 80/tcp.
+    """
+    ports: dict[str, Any] = json.loads(
+        subprocess.run(  # noqa: S603
+            ["docker", "inspect", "--format={{json .HostConfig.PortBindings}}",  # noqa: S607
+             f"{CLUSTER}-control-plane"],
+            check=True,
+            stdout=subprocess.PIPE,
+            encoding="utf-8",
+        ).stdout
+    )  # fmt: skip
+    return ports
 
 
 def load_images() -> None:
@@ -307,6 +343,7 @@ def main() -> None:
     kubectl("apply", "--filename=-", stdin=secrets)
     # The later --namespace wins over the one that every call has.
     kubectl("apply", "--namespace=kube-system", f"--kustomize={OVERLAY / 'metrics-server'}")
+    kubectl("apply", f"--namespace={INGRESS_NAMESPACE}", f"--kustomize={OVERLAY / 'contour'}")
 
     old = set(kubectl("get", "deployments", "--output=name").split())
     ours = {f"deployment.apps/fraudstream-{image}" for image in IMAGES} & old
@@ -320,6 +357,8 @@ def main() -> None:
     apply(f"{STEP_LABEL}={APPLICATION}")
     restart(ours - mlflow_deployment)
     wait_for_rollouts()
+    for name in ("deployment/contour", "daemonset/envoy"):
+        kubectl("rollout", "status", name, f"--namespace={INGRESS_NAMESPACE}", ROLLOUT_TIMEOUT)
 
 
 if __name__ == "__main__":
