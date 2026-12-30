@@ -53,4 +53,4 @@ load_test:
   settle_seconds: 60 # Longest time from the end of the replay until the scorer has caught up
   steady_rate: 100 # Events per second in the mode steady; about 65% of what one scorer sustains
   scale_out_scorers: 3 # Scorer containers in the mode scale-out; at most one per partition
-  max_p99_increase: 0.2 # Largest increase of the steady p99 over the first steady run; make verify-t31-latency
+  max_p99_increase: 0.2 # Largest increase of the steady p99 over the first one on the same machine; make verify-t31-latency
