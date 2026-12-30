@@ -7,7 +7,7 @@ Redis. It only reads: the consumer stays the one writer of decisions and card st
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from threading import Event, Thread
+from threading import Event
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -70,8 +70,7 @@ async def open_scorer(app: FastAPI) -> AsyncIterator[None]:
     settings, model_config = Settings(), load_model_config()
     watcher = LiveModelWatcher(select_server(settings), model_config.registered_model_name)
     stop = Event()
-    # A daemon, so that a slow call to MLflow does not delay the exit.
-    Thread(target=watcher.run, args=(model_config.alias_poll_seconds, stop), daemon=True).start()
+    watcher.start(model_config.alias_poll_seconds, stop)
     try:
         with create_redis_client(settings) as redis_client:
             app.state.scorer = TransactionScorer(redis_client, watcher)

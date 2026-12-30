@@ -13,7 +13,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fraudstream.clients.kafka import create_kafka_producer
-from fraudstream.clients.postgres import apply_migrations, create_postgres_connection
 from fraudstream.data.event_models import DecisionEvent
 from fraudstream.features.batch_feature_builder import compute_feature_table
 from fraudstream.features.feature_engineering import FEATURE_NAMES
@@ -50,13 +49,10 @@ STREAM_TIMEOUT_SECONDS = 60
 
 
 @pytest.fixture
-def connection(temporary_schema: Settings) -> Iterator[psycopg.Connection]:
+def connection(connection: psycopg.Connection) -> psycopg.Connection:
     """Autocommitting connection to empty tables of its own, which the API uses too."""
-    with create_postgres_connection(temporary_schema) as connection:
-        apply_migrations(connection)
-        connection.commit()
-        connection.autocommit = True
-        yield connection
+    connection.autocommit = True
+    return connection
 
 
 @pytest.fixture

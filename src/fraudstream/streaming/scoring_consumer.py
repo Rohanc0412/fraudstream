@@ -14,7 +14,7 @@ Usage: uv run python -m fraudstream.streaming.scoring_consumer [--topic-prefix T
 import argparse
 import signal
 from collections.abc import Sequence
-from threading import Event, Thread
+from threading import Event
 
 import psycopg
 from confluent_kafka import Consumer, KafkaError, KafkaException, Message, Producer
@@ -394,8 +394,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     for topic in TOPICS:
         check_topic(producer, topic._replace(name=prefix + topic.name))
     watcher = LiveModelWatcher(select_server(settings), options.model_name)
-    # A daemon, so that a slow call to MLflow does not delay the exit.
-    Thread(target=watcher.run, args=(model_config.alias_poll_seconds, stop), daemon=True).start()
+    watcher.start(model_config.alias_poll_seconds, stop)
 
     consumer = create_kafka_consumer(settings, prefix + GROUP_ID)
     try:

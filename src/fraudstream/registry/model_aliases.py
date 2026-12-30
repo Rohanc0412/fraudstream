@@ -39,6 +39,23 @@ class ModelAliases:
         version = self._client.get_registered_model(self._model_name).aliases.get(alias)
         return None if version is None else str(version)
 
+    def require(self, alias: str) -> str:
+        """Look up the version behind an alias that has to be set.
+
+        Args:
+            alias: CHAMPION or CHALLENGER.
+
+        Returns:
+            The version number.
+
+        Raises:
+            ModelRegistryError: If the alias is not set.
+        """
+        version = self.get(alias)
+        if version is None:
+            raise ModelRegistryError(f"{self._model_name} has no {alias}")
+        return version
+
     def set_challenger(self, version: str) -> None:
         """Make a version the rollout candidate.
 
