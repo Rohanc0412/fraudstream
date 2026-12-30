@@ -3,7 +3,8 @@
 Purpose: introduce the project and point readers to the right page.
 
 FraudStream scores card transactions for fraud on a Kafka stream, detects drift, retrains, and
-rolls out new models with automatic rollback.
+rolls out new models with automatic rollback. New here? Read the
+[overview of the architecture](architecture.md#overview), then the [results](results.md).
 
 ## Where to go next
 

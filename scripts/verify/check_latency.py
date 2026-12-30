@@ -16,23 +16,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from fraudstream.exceptions import LoadTestError
+from scripts.markdown_tables import read_table
 from scripts.run_load_test import RESULTS_HEADER, RESULTS_PATH, STEADY, load_config
 
 # Rows that differ in one of these cannot be compared.
 SETUP_COLUMNS = ("Mode", "Scorers", "Load", "Data", "Duration", "Machine")
 MILLISECONDS_PER_UNIT = {"ms": 1.0, "s": 1000.0}
-
-
-def split_cells(line: str) -> list[str]:
-    """Split a line of a Markdown table.
-
-    Args:
-        line: The line, with a bar at both ends.
-
-    Returns:
-        The text of each cell.
-    """
-    return [cell.strip() for cell in line.strip().strip("|").split("|")]
 
 
 def read_steady_rows(path: Path) -> list[dict[str, str]]:
@@ -45,18 +34,9 @@ def read_steady_rows(path: Path) -> list[dict[str, str]]:
         One dictionary per row, from column name to text, oldest first.
 
     Raises:
-        LoadTestError: If the file has no such table.
+        DocumentationError: If the file has no such table.
     """
-    lines = path.read_text(encoding="utf-8").splitlines()
-    if RESULTS_HEADER not in lines:
-        raise LoadTestError(f"{path} has no table with the columns of the load test")
-    columns = split_cells(RESULTS_HEADER)
-    rows = []
-    # The line after the header only separates it from the rows.
-    for line in lines[lines.index(RESULTS_HEADER) + 2 :]:
-        if not line.startswith("|"):
-            break
-        rows.append(dict(zip(columns, split_cells(line), strict=True)))
+    rows = read_table(path.read_text(encoding="utf-8"), RESULTS_HEADER)
     return [row for row in rows if row["Mode"] == STEADY]
 
 

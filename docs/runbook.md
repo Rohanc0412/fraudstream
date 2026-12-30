@@ -47,7 +47,7 @@ Run `make help` for the full list.
 | `make force-bad-challenger` | Demo: roll out a bad model that is rolled back at 10%; needs `make scorer` and a running replay |
 | `make verify-t28` | Check the reasons for a rollback, the timeout and the bad challenger |
 | `make verify-t28-stack` | Check the rollback of a bad and of a crashing challenger on a real scorer; needs `make up` |
-| `make demo` | Show drift, retraining, rollout and rollback on the real data, more than an hour; needs `make up`, `make data` and the Parquet file |
+| `make demo` | Show drift, retraining, rollout and rollback on the real data, about 70 minutes; needs `make up` and `make data`, and ingests the data if that has not happened |
 | `make demo FAST=1` | The same on the test fixture in 12 to 17 minutes; needs only `make up` |
 | `make demo PRESENTER=1` | The same with a pause and a talking point before each step; add `DRY_RUN=1` to only print them |
 | `make demo-reset` | Clean state for the demo: version 1 as champion, canary share 0; **deletes every decision, label and card state** |
@@ -92,6 +92,9 @@ Run `make help` for the full list.
 | `make audit-packages` | Search the Python packages for known vulnerabilities |
 | `make verify-t20` | Check the workflows and the commit message check |
 | `make docs-check` | Build the docs and check style and links |
+| `make api-docs` | Write `docs/api.md` from the OpenAPI schema; run it after a change of the API |
+| `make results-table` | Write the results table of `README.md`; run it after a change of `docs/results.md` |
+| `make verify-t36` | Check the docs against the code: links, results table, headline numbers, API page, code tour, demo texts |
 | `make docs-serve` | Preview the docs with live reload |
 
 `make docs-check` also needs [lychee](https://github.com/lycheeverse/lychee) on PATH. On Windows,
@@ -526,6 +529,8 @@ The services listen on 127.0.0.1 only.
 | `ConfigurationError`: `drift_injection` values | Invalid settings | Fix `config/monitoring.yaml` |
 | `ClockNotStartedError` | Event time was read before the first event | Call `advance` first |
 | Features ignore a change to the feature code | The cached table is reused | Delete `data/processed/features` |
+| `docs/api.md is outdated` or `the results table differs` in `make verify-t36` | The API or `docs/results.md` changed | Run `make api-docs` or `make results-table` |
+| `make verify-t36` names a function that does not exist | It was renamed or moved | Correct its row in `docs/code-tour.md` |
 | `FileNotFoundError` for `transactions.parquet` | Data not ingested | Run the ingest command |
 | Cards lose their history in Redis | No update for 8 days, also while Redis is stopped | Replay from the start |
 | `make verify-t17` lists mismatches | The scorer and the batch builder differ | Fix the listed feature |

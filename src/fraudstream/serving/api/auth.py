@@ -12,6 +12,7 @@ from typing import Annotated
 import bcrypt
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.security import APIKeyCookie
 
 from fraudstream.monitoring.metrics import read_wall_clock_ns
 from fraudstream.serving.api.schemas import LoginRequest
@@ -24,6 +25,18 @@ JWT_ALGORITHM = "HS256"
 MAX_PASSWORD_BYTES = 72
 
 login_router = APIRouter()
+# Only documents the cookie in the OpenAPI schema; require_analyst checks it.
+session_cookie = APIKeyCookie(
+    name=SESSION_COOKIE,
+    scheme_name="session",
+    description=(
+        "`POST /api/login` sets this cookie. It holds a signed JWT that is valid for "
+        f"{SESSION_SECONDS // 3600} hours of real time. Scripts in a page cannot read it, other "
+        "sites cannot send it, and browsers send it only over HTTPS or to this machine. There is "
+        "one account, from `CONSOLE_USERNAME` and `CONSOLE_PASSWORD_HASH` in `.env`."
+    ),
+    auto_error=False,
+)
 
 
 def read_epoch_seconds() -> int:
@@ -117,7 +130,17 @@ def require_analyst(
 
 
 # Not async: bcrypt is slow on purpose, so FastAPI runs it in a thread.
-@login_router.post("/login", status_code=status.HTTP_204_NO_CONTENT)
+@login_router.post(
+    "/login",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        status.HTTP_204_NO_CONTENT: {
+            "description": "Logged in",
+            "headers": {"Set-Cookie": {"description": "Session", "schema": {"type": "string"}}},
+        },
+        status.HTTP_401_UNAUTHORIZED: {"description": "Wrong name or password"},
+    },
+)
 def log_in(
     login: LoginRequest,
     response: Response,

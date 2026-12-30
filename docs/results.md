@@ -45,6 +45,20 @@ Measured on 2026-12-22 on the same machine, from both Sparkov files.
 Every `trans_num` is unique, rows are in time order, no value is missing, and no value equals a source
 card number.
 
+### What separates fraud
+
+Measured on 2026-12-30 on the same machine, over all 1,852,394 rows.
+
+| Value | Fraud | Legitimate |
+| --- | --- | --- |
+| Average amount | $531 | $68 |
+| Median amount | $390 | $47 |
+| Share between 22:00 and 03:59 UTC | 85% | 23% |
+| Average distance from home to the merchant | 76 km | 76 km |
+
+The simulator draws the merchant's position without regard to fraud, so the distance does not help the
+model.
+
 ## Time split
 
 Measured on 2026-12-22 on the same machine, with `transactions.parquet` and the `sparkov` profile.
@@ -755,3 +769,61 @@ The capture after the rollout covers only fraud that the new model decided itsel
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `fast` | 2026-12-29 | 27.2 days | 5.2 min | 2 | 1.00 | 0.02 | 0.95 | `decline_rate` | 11.5 min | Intel(R) Core(TM) i9-14900HX, 32 threads, 23.5 GiB for containers, Windows 11 |
 | `full` | 2026-12-26 | 40.3 days | 21.3 min | 2 | 0.96 | 0.03 | 0.67 | `decline_rate` | 69.8 min | Intel(R) Core(TM) i9-14900HX, 32 threads, 15.5 GiB for containers, Windows 11 |
+
+### Duration of each step
+
+Read from the logs of the two runs in the table above, so without the pauses of a presenter. Rounded;
+the steps add up to the whole demo within half a minute.
+
+| Step | `fast`, 2026-12-29 | `full`, 2026-12-26 |
+| --- | --- | --- |
+| 1: Start with champion v1 | 20 s | 4.3 min, with the training of version 1 |
+| 2: Replay clean traffic | 1.6 min | 12.4 min |
+| 3: Inject a new fraud tactic | 6 s | 25 s |
+| 4: Wait for the alert | 1 min | 13.9 min |
+| 5: Confirm the capture drop | 1 s | 1 s |
+| 6: Retrain, shadow, 10% canary | 3 min | 16.6 min |
+| 7: Promote and recover | 3.8 min | 17.3 min |
+| 8: Send broken messages | 6 s | 25 s |
+| 9: Roll back a bad model | 1.6 min | 4 min |
+
+In the `fast` run, Prometheus also raised `CanaryDeclineSpike` for the good model, 32 s after its
+canary had started. The alert only informs, and the health check, which looks at the whole step, passed
+the model.
+
+## AWS cost estimate
+
+**An estimate from list prices, not a bill: the project has not been deployed to AWS.** Prices are the
+on-demand prices in US dollars for `us-east-1`, read on 2026-12-30 from the
+[AWS price lists](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/index.json) and the data
+behind the EC2 pricing pages. A month has 730 hours. Traffic, requests, backups, the load balancer's
+capacity units and tax are not included.
+
+Self-hosted: all containers on one machine, as in Docker Compose. They use about 3.2 GiB of memory on
+the development machine.
+
+| Item | Price | Per month |
+| --- | --- | --- |
+| EC2 `t4g.large`, 2 vCPU, 8 GiB | $0.0672 per hour | $49 |
+| EBS `gp3`, 50 GB | $0.08 per GB | $4 |
+| One public IPv4 address | $0.005 per hour | $4 |
+| **Self-hosted, total** | | **$57** |
+
+Managed: the smallest sizes that the services offer for this design.
+
+| Item | Price | Per month |
+| --- | --- | --- |
+| EKS control plane | $0.10 per hour | $73 |
+| Two EC2 `t4g.medium` nodes | $0.0336 per hour each | $49 |
+| EBS `gp3` for the nodes, 2 x 20 GB | $0.08 per GB | $3 |
+| MSK, two `kafka.t3.small` brokers | $0.0456 per hour each | $67 |
+| MSK storage, 2 x 20 GB | $0.10 per GB | $4 |
+| RDS PostgreSQL `db.t4g.micro`, one zone | $0.016 per hour | $12 |
+| RDS storage, 20 GB `gp3` | $0.115 per GB | $2 |
+| ElastiCache Redis `cache.t4g.micro` | $0.016 per hour | $12 |
+| Application Load Balancer | $0.0225 per hour | $16 |
+| Four public IPv4 addresses, two of them for the load balancer | $0.005 per hour each | $15 |
+| **Managed, total** | | **$253** |
+
+A SageMaker endpoint on one `ml.m5.large` would cost $0.115 per hour, $84 per month. It is not in the
+total, because the scorer would still be needed for the card state and the routing.

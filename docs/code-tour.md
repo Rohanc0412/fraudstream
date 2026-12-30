@@ -2,7 +2,32 @@
 
 Purpose: map each concept to the file and function that implements it.
 
-## Concepts
+Paths without a folder prefix are under `src/fraudstream/`. `make verify-t36` fails if a file or a
+function in these tables does not exist.
+
+## Interview concepts
+
+The concepts of the [interview guide](interview-guide.md#deep-dives), under the same names. Open these
+files first.
+
+| Concept | File | Function | How |
+| --- | --- | --- | --- |
+| Time-based split | `data/time_split.py` | `split_by_time` | Compares `ts` with the first day of each split; every row is in exactly one |
+| Point-in-time features | `features/feature_engineering.py` | `compute_features`, `update_state` | Reads the state before the event; the event is added only afterwards |
+| Training/serving skew and the parity test | `tests/parity/test_feature_parity.py` | `assert_parity` | Same events through the scorer container and the batch builder, compared to 1e-9 |
+| Single-consumer ordering | `streaming/scoring_consumer.py` | `ScoringConsumer.process_message` | One process does all steps of an event; `card_id` as key keeps each card in one partition |
+| Idempotency and at-least-once delivery | `streaming/scoring_consumer.py`, `features/state_store.py` | `write_decision`, `RedisStore.put_processed` | Offset last, insert once, state and dedupe key in one transaction |
+| Cost-based threshold | `training/thresholds.py` | `choose_thresholds` | Lowest sum of missed fraud and 15 dollars per false decline, from 0.01 to 0.99 |
+| Delayed labels | `monitoring/label_join.py` | `join_released_labels` | Joins only labels whose `available_at` has been reached in event time |
+| Natural and adversarial drift | `monitoring/retrain_trigger.py`, `simulation/drift_injectors.py` | `find_signals`, `inject_rows` | Two drift signals and one from labels; an injector plays the fraudster who adapts |
+| Promotion gate | `training/promotion_gate.py` | `gate`, `compare` | PR-AUC, slices, cost and rise of false declines against the champion on the same rows |
+| Shadow and canary in the scorer | `serving/model_router.py` | `route`, `pick_model` | Hash of `trans_num` modulo 100 below `canary_pct` goes to the challenger |
+| Rollback | `pipelines/rollout_events.py` | `end_without_promotion` | Canary share to 0, then the counter, then the row with the reason |
+| Label selection bias | `serving/api/console_routes.py`, `monitoring/label_join.py` | `store_label`, `join_released_labels` | Verdicts are stored under another source, which metrics and training leave out |
+| Managed or self-hosted on AWS | `deploy/k8s/base/kustomization.yaml` | `fraudstream/step` | Self-hosted services on Kubernetes, tried on kind; nothing for AWS exists yet |
+| OIDC instead of stored keys | `.github/workflows/build-and-push.yml` | `GITHUB_TOKEN` | The registry login is a token of the job; no cloud login exists yet |
+
+## All concepts
 
 | Concept | File | Function | How |
 | --- | --- | --- | --- |
@@ -41,7 +66,7 @@ Purpose: map each concept to the file and function that implements it.
 | Model hot swap | `registry/model_loader.py` | `LiveModelWatcher` | Polls aliases in a thread, swaps both at once |
 | Scorer metrics | `monitoring/metrics.py` | `serve_scorer_metrics` | Prometheus client over HTTP |
 | Latency histogram | `monitoring/metrics.py` | `observe_decision_latency` | Now minus the header `sent_at` |
-| Consumer lag | `observability/grafana/dashboards/fraudstream.json` | Panel "Consumer lag" | End offset minus committed offset |
+| Consumer lag | `observability/grafana/dashboards/fraudstream.json` | `Consumer lag` panel | End offset minus committed offset |
 | Dashboard as code | `observability/grafana/provisioning/dashboards/fraudstream.yml` | `providers` | Grafana loads the files in Git |
 | Dashboard queries tested | `tests/integration/test_prometheus_metrics.py` | `test_dashboard_queries_*` | Runs each query during a replay |
 | Crash at every step | `tests/unit/streaming/test_scoring_consumer.py` | `test_run_crash_*` | Stops before and after each write |
@@ -71,7 +96,7 @@ Purpose: map each concept to the file and function that implements it.
 | Stored decisions for tests | `tests/fixtures/stored_decisions.py` | `insert_decisions` | The scorer's own insert and row, in one batch |
 | Distance to merchant | `features/feature_engineering.py` | `compute_haversine_km` | Haversine formula |
 | Model inputs | `features/feature_engineering.py` | `select_model_inputs` | Fixed column order and category levels, read from the config once |
-| Training pipeline | `pipelines/training_pipeline.py` | `training_pipeline` | Prefect flow of eight tasks |
+| Training pipeline | `pipelines/training_pipeline.py` | `training_pipeline` | Prefect flow with one task per step |
 | Hyperparameter search | `training/hyperparameter_tuning.py` | `tune` | Optuna; a child run per trial |
 | Early stopping | `training/hyperparameter_tuning.py` | `fit_with_early_stopping` | Stops on PR-AUC of `val` |
 | Model registration | `pipelines/training_pipeline.py` | `register` | Version and tags in one call |
@@ -132,8 +157,8 @@ Purpose: map each concept to the file and function that implements it.
 | Local service stack | `docker-compose.yml` | `services` | Health-gated start, named volumes |
 | Deployment to kind | `scripts/kind_up.py` | `main` | Services, Jobs, champion, then the scorer |
 | Secrets from `.env` | `scripts/kind_up.py` | `build_secrets` | Sent to kubectl on standard input |
-| Order of deployment | `deploy/k8s/base/kustomization.yaml` | Label `fraudstream/step` | Selector per step |
-| Pod security | `deploy/k8s/base/restricted-pods.yaml` | JSON patch | One patch for every workload |
+| Order of deployment | `deploy/k8s/base/kustomization.yaml` | `fraudstream/step` | Selector per step |
+| Pod security | `deploy/k8s/base/restricted-pods.yaml` | `readOnlyRootFilesystem` | One patch for every workload |
 | Autoscaling | `deploy/k8s/base/scorer.yaml` | `HorizontalPodAutoscaler` | 70% CPU, at most one pod per partition |
 | Scraping a changing number of scorers | `observability/prometheus/prometheus.yml`, `deploy/k8s/base/prometheus.yml` | `dns_sd_configs` | One DNS address per container or pod |
 | Console container | `deploy/docker/frontend.Dockerfile` | `build` stage | Node builds once for both architectures, nginx serves |
@@ -176,11 +201,14 @@ Purpose: map each concept to the file and function that implements it.
 | Repeatable replays | `streaming/transaction_replayer.py` | `assign_new_ids` | New transaction and card IDs per run |
 | Load test of the API | `load_tests/score_endpoint.js` | `scoreTransaction` | k6 with a ramping arrival rate |
 | MLflow server image | `deploy/docker/mlflow.Dockerfile` | `build` stage | Installs from `uv.lock` |
+| Tables in the docs | `scripts/markdown_tables.py` | `read_table` | Finds a table by its header line |
+| Results table of the README | `scripts/results_table.py` | `build_table` | Copies named cells from `docs/results.md` |
+| API page | `scripts/generate_api_docs.py` | `build_page` | OpenAPI schema and docstrings to Markdown |
+| README check | `scripts/verify/check_readme.py` | `find_problems` | Make targets, links, headline numbers, results table |
+| Code tour check | `scripts/verify/check_code_tour.py` | `has_name` | Imports each module and looks the name up |
 | Stack health check | `scripts/verify/stack_health.py` | `main` | Probes every service in parallel |
 | Commit message rules | `scripts/verify/check_commit_message.py` | `find_problems` | Commit-msg hook and CI |
 | CI checks | `.github/workflows/ci.yml` | `jobs` | Runs the same `make` targets as a developer |
 | Images for two architectures | `.github/workflows/build-and-push.yml` | `image` job | Buildx with QEMU, tagged by commit |
 | Repository layout rules | `scripts/verify/check_repo_hygiene.py` | `find_problems` | Path patterns |
 | Secret scan check | `scripts/verify/check_secret_scan.py` | `main` | Fake key in a temporary repo |
-
-Paths without a folder prefix are under `src/fraudstream/`.

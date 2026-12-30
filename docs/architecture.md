@@ -1,26 +1,74 @@
 # Architecture
 
-Purpose: explain the components, how data moves between them, and what is built so far.
+Purpose: explain the components and how data moves between them.
+
+## Overview
+
+FraudStream has three loops. The **scoring loop** decides each transaction in milliseconds. The
+**monitoring loop** measures drift every simulated week and caught fraud every simulated day. The
+**release loop** retrains when a measurement is beyond its limit, and gives the new model traffic step
+by step.
+
+```mermaid
+flowchart LR
+    replayer[Transaction replayer] -->|transactions| kafka[(Kafka)]
+    kafka --> scorer[Scoring consumer]
+    scorer <-->|card state| redis[(Redis)]
+    scorer -->|decisions| postgres[(Postgres)]
+    replayer -->|labels, 30 days late| postgres
+    postgres --> monitoring[Drift and label pipelines]
+    monitoring --> trigger[Retrain trigger]
+    trigger --> training[Training pipeline]
+    training --> gate{Promotion gate}
+    gate -->|passed| rollout[Rollout pipeline]
+    rollout -->|canary share| redis
+    rollout -->|champion alias| registry[(MLflow registry)]
+    registry -->|models| scorer
+    postgres --> console[Analyst console]
+    monitoring --> grafana[Prometheus and Grafana]
+```
+
+Where to read on:
+
+| Question | Section |
+| --- | --- |
+| What happens to one transaction? | [Scoring consumer](#scoring-consumer) |
+| When does the system retrain? | [Retrain trigger](#retrain-trigger) |
+| When may a new model replace the old one? | [Training pipeline](#training-pipeline) with its promotion gate |
+| How does it get traffic, and how is it stopped? | [Rollout pipeline](#rollout-pipeline) |
+| Where is what stored? | [Data stores](#data-stores) |
+| Which file does what? | [Components](#components) |
+
+## Data stores
+
+Each kind of data has one writer. A reader never changes it.
+
+| Store | What it holds | Who writes | Who reads |
+| --- | --- | --- | --- |
+| Kafka `transactions` | The stream, keyed by `card_id` | Transaction replayer | Scoring consumer |
+| Kafka `decisions` | One message per decision | Scoring consumer | Console API, for the live feed |
+| Kafka `transactions.dlq` | Invalid messages with the reason | Scoring consumer | People, with `rpk` |
+| Redis `card:*`, `processed:*` | Card states and transactions that are done | Scoring consumer | Scoring consumer, `POST /score` |
+| Redis `rollout:*` | Canary share and shadow switch | Rollout pipeline | Scoring consumer, API |
+| Postgres `decisions` | Every decision with features, score and reasons | Scoring consumer | Drift, label and rollout pipelines, retraining, console API |
+| Postgres `shadow_scores` | What the challenger would have decided | Scoring consumer | Rollout pipeline |
+| Postgres `labels` | Chargebacks; verdicts of analysts | Transaction replayer; console API | Label pipeline and retraining, chargebacks only; console API |
+| Postgres `retrain_triggers` | When and why a retraining started | Retrain trigger | Retrain trigger, for its cooldown |
+| Postgres `rollout_events` | History of each rollout | Rollout pipeline | People |
+| MLflow | Runs, model versions, their thresholds, the aliases | Training and rollout pipelines | Scoring consumer, API, drift and label pipelines, retrain trigger |
+| Parquet in `data/processed` | Ingested transactions and the feature table | Ingestion, batch feature builder | Training pipeline, replayer |
+| Prometheus | Metrics of the last 15 days | Scrapes every component | Grafana, alert rules, rollout health check, console API |
+
+The scripted demo and the load tests also read these stores, and delete what they have written.
 
 ## Data flow
 
-This is the target design. Ingestion, table validation, the time split, baseline training, the local
-services, client factories, settings, logging and the event-time clock exist today. The features
-from card history and the stores for card state exist too. The batch feature builder uses them to
-write the feature table. The transaction replayer sends the `replay` split to Kafka and stores its
-labels in Postgres; on request it adds drift from a chosen day on. The scoring consumer reads the
-transactions and writes a decision for each. In shadow mode it also stores what the challenger would
-have decided. The API scores single transactions in the same way, but stores nothing. It also serves
-the analyst console: live decisions, the review queue, verdicts and the model status. The training
-pipeline reads the feature table, registers a model version and makes it the champion if it passes
-the promotion gate. The drift pipeline compares each week of decisions with the champion's training
-data and shows the result to Prometheus. The label pipeline measures the decisions every simulated
-day with the labels that have arrived by then. The retrain trigger reads the results of both and
-starts the training pipeline on recent data when one is beyond its limit. If the new version passes
-the gate, the rollout pipeline gives it more and more of the traffic and then makes it champion.
-Prometheus raises alerts
-from the same results, which only inform. Baseline training logs a
-run to MLflow for comparison and registers nothing.
+The same system with every component and connection. Ingestion turns the source files into one table
+without card numbers, which is split by time. The training pipeline learns from the first three splits.
+The replayer sends the last one to Kafka as the live stream and stores its labels in Postgres; on
+request, it adds drift from a chosen day on. Alerts only inform; the retrain trigger alone starts a
+training. Baseline training, which is not shown, logs a run to MLflow for comparison and registers
+nothing.
 
 ```mermaid
 flowchart LR
@@ -124,12 +172,34 @@ is the new version itself, the result is `bootstrap` and nothing is compared.
 One process handles one event at a time, in this order:
 
 ```mermaid
-flowchart LR
-    validate --> dedupe[skip if processed] --> state[read card state] --> features[compute features]
-    features --> pick[pick model] --> score --> reasons[explain, unless approved] --> row[insert decision] --> message[send to decisions]
-    message --> shadow[insert shadow score, if on] --> redis[update state and mark processed] --> clock[advance clock] --> commit[commit offset]
-    validate -->|invalid| dlq[send to transactions.dlq] --> commit
-    dedupe -->|processed| commit
+sequenceDiagram
+    participant K as Kafka
+    participant S as Scoring consumer
+    participant R as Redis
+    participant P as Postgres
+    K->>S: next message of transactions
+    S->>S: validate
+    alt invalid
+        S->>K: message and reason to transactions.dlq
+    else valid
+        S->>R: dedupe: is trans_num processed?
+        alt already processed
+            S->>S: skip
+        else new
+            S->>R: read card state
+            S->>S: compute features from earlier events only
+            S->>S: route: challenger or champion
+            S->>S: score, decide, explain unless approved
+            S->>P: write decision, ON CONFLICT DO NOTHING
+            S->>K: decision to decisions
+            opt shadow mode is on
+                S->>P: write shadow score of the challenger
+            end
+            S->>R: update card state and mark as processed, in one step
+            S->>S: advance event-time clock
+        end
+    end
+    S->>K: commit offset
 ```
 
 The offset is committed last, so a crash at any point leads to a retry of the same event. Every step
@@ -278,12 +348,27 @@ flow that writes the two rollout keys in Redis and, at the end, the alias `champ
 the routing.
 
 ```mermaid
-flowchart LR
-    shadow[shadow, 3 days] --> check1{healthy?} --> ten[10%, 3 days] --> check2{healthy?}
-    check2 --> fifty[50%, 3 days] --> check3{healthy?} --> all[100%, 3 days] --> promote[promote]
-    check1 -->|no| stop[roll back: all traffic to the champion]
-    check2 -->|no| stop
-    check3 -->|no| stop
+stateDiagram-v2
+    state "Promotion gate" as gate
+    state "Shadow, 3 days" as shadow
+    state "Canary 10%, 3 days" as ten
+    state "Canary 50%, 3 days" as fifty
+    state "Canary 100%, 3 days" as hundred
+    state "Promoted: alias champion moved" as promoted
+    state "Rolled back: all traffic to the champion" as back
+    [*] --> gate
+    gate --> [*]: rejected
+    gate --> shadow: passed
+    shadow --> ten: healthy
+    ten --> fifty: healthy
+    fifty --> hundred: healthy
+    hundred --> promoted: 3 days over
+    shadow --> back: check failed
+    ten --> back: check failed or scorer stalled
+    fifty --> back: check failed or scorer stalled
+    hundred --> back: scorer stalled
+    promoted --> [*]
+    back --> [*]
 ```
 
 Days are event time: the flow reads the time of the latest decision every 5 s. Shadow mode stays on
@@ -380,7 +465,7 @@ config, so the rules repeat its numbers, and a unit test fails if they differ. T
 `POST /score` and the scoring consumer both call `score_transaction` in
 `src/fraudstream/serving/model_router.py`: compute features, pick the model, score, decide. The API
 only reads Redis and the registry, so the consumer stays the one writer of decisions and card
-states. The request format is on the [API](api.md#scoring-endpoints) page.
+states. The request format is on the [API](api.md#post-score) page.
 
 ## Console API
 
@@ -394,7 +479,7 @@ written and writes only analyst labels:
 | `/api/labels` | Table `decisions` | Table `labels`, rows with the source `analyst` |
 | `/api/model/status` | MLflow aliases, Redis rollout keys, Prometheus alerts | Nothing |
 
-The requests are on the [API](api.md#console-endpoints) page, the reasons in
+The requests are on the [API](api.md#endpoints) page, the reasons in
 [ADR-0055](decisions.md#adr-0055-console-api-with-one-account-and-a-session-cookie).
 
 ## Analyst console

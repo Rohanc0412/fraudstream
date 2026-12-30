@@ -17,24 +17,37 @@ pytestmark = pytest.mark.unit
 def write_guide(folder: Path, *rows: str) -> Path:
     """Write a guide with a table and some text after it."""
     path = folder / "guide.md"
-    lines = ["# Guide", "", TABLE_HEADER, "| --- |", *rows, "", "| not | a | step | at | all |"]
+    lines = [
+        "# Guide",
+        "",
+        TABLE_HEADER,
+        "| --- | --- |",
+        *rows,
+        "",
+        "| not | a | step | at | all | |",
+    ]
     path.write_text("\n".join(lines), encoding="utf-8")
     return path
 
 
 def test_load_step_texts_reads_rows_until_table_ends(tmp_path: Path) -> None:
-    path = write_guide(tmp_path, "| 1 | One | a | b | c |", "| 2 | Two | d | e | f |")
+    path = write_guide(tmp_path, "| 1 | One | 5 s | a | b | c |", "| 2 | Two | 1 min | d | e | f |")
 
     texts = load_step_texts(path)
 
-    assert texts == [(1, "One", "a", "b", "c"), (2, "Two", "d", "e", "f")]
+    assert texts == [(1, "One", "5 s", "a", "b", "c"), (2, "Two", "1 min", "d", "e", "f")]
 
 
 @pytest.mark.parametrize(
-    "row", ["| 2 | One | a | b | c |", "| 1 | One | a | b |", "| 1 | One | a |  | c |"]
+    ("row", "message"),
+    [
+        ("| 2 | One | 5 s | a | b | c |", "the number 1"),
+        ("| 1 | One | 5 s | a | b |", "6 cells"),
+        ("| 1 | One | 5 s | a |  | c |", "filled cells"),
+    ],
 )
-def test_load_step_texts_invalid_row_raises(tmp_path: Path, row: str) -> None:
-    with pytest.raises(DemoError, match="five filled cells"):
+def test_load_step_texts_invalid_row_raises(tmp_path: Path, row: str, message: str) -> None:
+    with pytest.raises(DemoError, match=message):
         load_step_texts(write_guide(tmp_path, row))
 
 
@@ -47,11 +60,11 @@ def test_load_step_texts_without_table_raises(tmp_path: Path) -> None:
 
 
 def test_format_block_has_every_text(tmp_path: Path) -> None:
-    (text,) = load_step_texts(write_guide(tmp_path, "| 1 | One | before | panel | words |"))
+    (text,) = load_step_texts(write_guide(tmp_path, "| 1 | One | 5 s | before | panel | words |"))
 
     block = format_block(text, 9)
 
-    assert all(part in block for part in ("1/9", "One", "before", "panel", "words"))
+    assert all(part in block for part in ("1/9", "One", "5 s", "before", "panel", "words"))
 
 
 def test_guide_has_one_row_per_step_of_the_demo() -> None:

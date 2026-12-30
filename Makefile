@@ -22,7 +22,8 @@ KAGGLE := uv run kaggle
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
 	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26 verify-t27 \
 	verify-t28 verify-t28-stack verify-t29 verify-t30 verify-t31 \
-	verify-t31-latency verify-t32 verify-t33 verify-t34 verify-t35 verify-t35-compose demo demo-reset demo-open
+	verify-t31-latency verify-t32 verify-t33 verify-t34 verify-t35 verify-t35-compose verify-t36 \
+	demo demo-reset demo-open api-docs results-table
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -84,6 +85,12 @@ docs-style: ## Lint Markdown files
 
 docs-links: ## Check links in Markdown files
 	lychee --no-progress --exclude-path docs/agent-rules README.md docs
+
+api-docs: ## Write docs/api.md from the OpenAPI schema
+	uv run python -m scripts.generate_api_docs
+
+results-table: ## Write the results table of README.md from docs/results.md
+	uv run python -m scripts.results_table
 
 docs-serve: ## Serve the docs locally with live reload
 	uv run mkdocs serve
@@ -153,7 +160,8 @@ force-bad-challenger: ## Demo: roll out a bad model that is rolled back at 10% (
 FAST :=
 PRESENTER :=
 DRY_RUN :=
-demo: ## Show drift, retraining, rollout and rollback; FAST=1, PRESENTER=1 and DRY_RUN=1 (needs make up)
+# The full demo replays the real data, so it is ingested if that has not happened yet.
+demo: $(if $(FAST)$(DRY_RUN),,data/processed/transactions.parquet) ## Show drift, retraining, rollout and rollback; FAST=1, PRESENTER=1 and DRY_RUN=1 (needs make up)
 	uv run python -m scripts.run_demo $(if $(FAST),--fast) $(if $(PRESENTER),--presenter) \
 		$(if $(DRY_RUN),--dry-run)
 
@@ -198,6 +206,10 @@ data/raw data/baf:
 	$(KAGGLE) datasets download $(DATASET) --path $@.partial --unzip && \
 	mv $@.partial $@
 
+# Only a missing file is built. A download that is newer is no reason to read everything again.
+data/processed/transactions.parquet: | data/raw
+	uv run python -m fraudstream.data.ingest
+
 features: ## Build the feature table for training (needs ingested data)
 	uv run python -m fraudstream.features.batch_feature_builder
 
@@ -225,7 +237,7 @@ train-smoke train-fixture: fixture-table
 baf-benchmark: ## Compare the champion with monthly retrainings on BAF, in docs/results.md (needs make data)
 	uv run python -m fraudstream.monitoring.baf_benchmark --measured-on "$$(date +%F)"
 
-verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 verify-t25 verify-t28 verify-t29 verify-t33 ## Run every check that needs no running services
+verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 verify-t25 verify-t28 verify-t29 verify-t33 verify-t36 ## Run every check that needs no running services
 
 verify-stack: verify-compose verify-t34 verify-t19 verify-t35 verify-t30 ## Run every check that needs running services
 
@@ -442,3 +454,15 @@ verify-t35: export CONSOLE_URL := http://127.0.0.1:8088
 verify-t35: verify-t35-compose kind-up frontend/node_modules/.package-lock.json ## Verify the console container, then the browser tests through the ingress of kind (creates the cluster)
 	uv run pytest -q tests/unit/scripts/test_kind_up.py tests/unit/serving/api/test_app.py
 	cd frontend && npx playwright install chromium && npm run e2e
+
+# The demo GIF and the link to the video are the only things that are still missing in the docs.
+verify-t36: docs-check ## Verify the docs: site, style, links, README, API page, code tour and demo texts (needs lychee on PATH)
+	uv run pytest -q tests/unit/scripts/test_markdown_tables.py tests/unit/scripts/test_results_table.py \
+		tests/unit/scripts/test_generate_api_docs.py tests/unit/scripts/test_demo_script.py \
+		tests/unit/scripts/test_run_demo.py tests/unit/scripts/verify/test_check_readme.py \
+		tests/unit/scripts/verify/test_check_code_tour.py
+	uv run python -m scripts.generate_api_docs --check
+	uv run python -m scripts.verify.check_readme
+	uv run python -m scripts.verify.check_code_tour
+	uv run python -m scripts.run_demo --presenter --dry-run
+	! grep -rnwiE "todo|tbd|lorem" README.md docs --include=*.md --exclude-dir=agent-rules
