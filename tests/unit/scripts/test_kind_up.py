@@ -90,3 +90,18 @@ def test_has_champion_other_error_raises() -> None:
 
     with pytest.raises(MlflowException, match="server is down"):
         kind_up.has_champion(SimpleNamespace(get_registered_model=fail), "model")
+
+
+@pytest.mark.parametrize("ports", [{}, {"80/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8088"}]}])
+def test_create_cluster_existing_one_needs_the_console_port(
+    ports: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listing = SimpleNamespace(stdout=f"other\n{kind_up.CLUSTER}\n")
+    monkeypatch.setattr(kind_up.subprocess, "run", lambda *_args, **_options: listing)
+    monkeypatch.setattr(kind_up, "read_published_ports", lambda: ports)
+
+    if ports:
+        kind_up.create_cluster()
+    else:
+        with pytest.raises(RuntimeError, match=r"make kind-down deletes the old one"):
+            kind_up.create_cluster()

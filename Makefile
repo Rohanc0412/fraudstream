@@ -16,13 +16,13 @@ KAGGLE := uv run kaggle
 .PHONY: help lint $(LINT_CHECKS) test docs-check $(DOCS_CHECKS) docs-serve up down data features train-baseline \
 	lint-workflows lint-dockerfiles scan-secrets audit-packages \
 	train train-smoke train-fixture baf-benchmark topics migrate scorer api drift labels retrain-trigger rollout force-bad-challenger load-test load-test-api fixture-table kind-up kind-down \
-	console $(FRONTEND_CHECKS) \
+	console console-container $(FRONTEND_CHECKS) \
 	verify verify-stack verify-compose verify-t01 verify-t02 verify-t03 verify-t04 verify-t05 verify-t06 \
 	verify-t07 verify-t08 verify-t09 verify-t09-stack verify-t10 verify-t11 verify-t12 verify-t13 \
 	verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t19 verify-t20 verify-t21 \
 	verify-t22 verify-t22-stack verify-t23 verify-t24 verify-t24-stack verify-t25 verify-t25-stack verify-t26 verify-t27 \
 	verify-t28 verify-t28-stack verify-t29 verify-t30 verify-t31 \
-	verify-t31-latency verify-t32 verify-t33 verify-t34 demo demo-reset demo-open
+	verify-t31-latency verify-t32 verify-t33 verify-t34 verify-t35 verify-t35-compose demo demo-reset demo-open
 
 help: ## List every target
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' Makefile
@@ -106,11 +106,14 @@ scorer: ## Start the scoring consumer (needs make up, topics, migrate and a cham
 api: ## Start the HTTP API on port 8002 (needs make up and a champion from make train)
 	docker compose up -d --build --wait api
 
+console-container: ## Start the analyst console on port 8081, with the API (needs make up and a champion)
+	docker compose up -d --build --wait frontend
+
 # npm ci writes this file last. It is older than the lock file after a change of the packages.
 frontend/node_modules/.package-lock.json: frontend/package-lock.json
 	cd frontend && npm ci
 
-console: frontend/node_modules/.package-lock.json ## Start the analyst console on port 5173 until stopped (needs make api)
+console: frontend/node_modules/.package-lock.json ## Develop the analyst console on port 5173 until stopped (needs make api)
 	cd frontend && npm run dev
 
 frontend-lint: ## Check the console's code, its accessibility rules and that it uses only the theme
@@ -178,7 +181,7 @@ kind-up: ## Create or update the local Kubernetes cluster and deploy everything 
 	uv run python scripts/kind_up.py
 
 kind-down: ## Delete the local Kubernetes cluster and all its data
-	kind delete cluster --name fraudstream
+	kind delete cluster --name $${KIND_CLUSTER_NAME:-fraudstream}
 
 data: data/raw data/baf ## Download the Kaggle datasets, skipping folders that exist
 
@@ -222,9 +225,9 @@ baf-benchmark: ## Compare the champion with monthly retrainings on BAF, in docs/
 
 verify: verify-t01 verify-t03 verify-t04 verify-t05 verify-t06 verify-t07 verify-t08 verify-t09 verify-t10 verify-t11 verify-t12 verify-t13 verify-t20 verify-t22 verify-t24 verify-t25 verify-t28 verify-t29 verify-t33 ## Run every check that needs no running services
 
-verify-stack: verify-compose verify-t34 verify-t19 verify-t30 ## Run every check that needs running services
+verify-stack: verify-compose verify-t34 verify-t19 verify-t35 verify-t30 ## Run every check that needs running services
 
-verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 verify-t27 verify-t28-stack verify-t31 verify-t32 ## Run the checks of verify-stack that need neither Kubernetes nor a browser (needs make up and a champion)
+verify-compose: verify-t02 verify-t09-stack verify-t14 verify-t15 verify-t16 verify-t17 verify-t18 verify-t21 verify-t22-stack verify-t23 verify-t24-stack verify-t25-stack verify-t26 verify-t27 verify-t28-stack verify-t31 verify-t32 verify-t35-compose ## Run the checks of verify-stack that need neither Kubernetes nor a browser (needs make up and a champion)
 
 verify-t01: ## Verify the package skeleton, tooling and hooks
 	uv run python -c "import fraudstream"
@@ -402,7 +405,7 @@ verify-t31: ## Verify the reason codes on a one-day replay (needs make up)
 
 # Run by hand, like the load tests: the result depends on what else the machine is doing. It measures
 # nothing itself, so run `make load-test MODE=steady` first.
-verify-t31-latency: ## Compare the latest steady p99 in docs/results.md with the first (not part of verify)
+verify-t31-latency: ## Compare the latest steady p99 in docs/results.md with the first on this machine (not part of verify)
 	uv run pytest -q tests/unit/scripts/verify/test_check_latency.py
 	uv run python -m scripts.verify.check_latency
 
@@ -423,4 +426,17 @@ verify-t33: ## Verify the console: static checks, component tests, axe and scree
 verify-t34: frontend/node_modules/.package-lock.json ## Verify the console in a browser, also from a replay to a stored label (needs make up)
 	docker compose build scorer
 	$(MAKE) --no-print-directory frontend-build
+	cd frontend && npx playwright install chromium && npm run e2e
+
+verify-t35-compose: ## Verify the console container: pages, forwarded routes and an unbuffered stream (needs make up and a champion)
+	$(MAKE) --no-print-directory topics
+	$(MAKE) --no-print-directory migrate
+	$(MAKE) --no-print-directory console-container
+	curl -sf http://localhost:8081 > /dev/null
+	uv run pytest -q -m integration tests/integration/test_console_container.py
+
+# The port is that of deploy/k8s/kind-cluster.yaml.
+verify-t35: export CONSOLE_URL := http://127.0.0.1:8088
+verify-t35: verify-t35-compose kind-up frontend/node_modules/.package-lock.json ## Verify the console container, then the browser tests through the ingress of kind (creates the cluster)
+	uv run pytest -q tests/unit/scripts/test_kind_up.py tests/unit/serving/api/test_app.py
 	cd frontend && npx playwright install chromium && npm run e2e

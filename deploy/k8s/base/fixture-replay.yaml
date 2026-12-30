@@ -1,4 +1,4 @@
-# Replays one day of the test fixture. The test creates the ConfigMap with the transactions first.
+# Replays one day of the test fixture. tests/fixtures/kind_replay.py creates the ConfigMap with the transactions first.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -23,8 +23,10 @@ spec:
           args:
             - --input=/fixture/transactions.parquet
             - --profile=fixture
-            - --start=2019-02-20
-            - --end=2019-02-21
+            - --start=2019-02-22
+            - --end=2019-02-23
+            # 24 seconds for the day, so that a browser can watch the decisions arrive.
+            - --speed=3600
           envFrom:
             - configMapRef: { name: fraudstream-settings }
             - secretRef: { name: fraudstream-postgres }

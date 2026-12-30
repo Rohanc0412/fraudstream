@@ -15,7 +15,7 @@ jobs:
       # One broken image does not stop the others.
       fail-fast: false
       matrix:
-        name: [scorer, api, mlflow]
+        name: [scorer, api, mlflow, frontend]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

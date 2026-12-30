@@ -25,7 +25,8 @@ Run `make help` for the full list.
 | `make scorer` | Build and start the scoring consumer in a container |
 | `docker compose stop scorer` | Stop the scoring consumer; it continues where it stopped |
 | `make api` | Build and start the HTTP API in a container |
-| `make console` | Start the analyst console on `http://127.0.0.1:5173` until stopped with Ctrl+C; needs `make api` |
+| `make console-container` | Build and start the analyst console on `http://127.0.0.1:8081`, with the API; needs a champion |
+| `make console` | The console from its source for development, on `http://127.0.0.1:5173` until stopped with Ctrl+C; needs `make api` |
 | `make drift` | Check each week of decisions for drift until stopped with Ctrl+C |
 | `curl http://127.0.0.1:8003/metrics` | Read the drift gauges while `make drift` runs |
 | `make verify-t22` | Check drift detection on the test fixture |
@@ -47,7 +48,7 @@ Run `make help` for the full list.
 | `make verify-t28` | Check the reasons for a rollback, the timeout and the bad challenger |
 | `make verify-t28-stack` | Check the rollback of a bad and of a crashing challenger on a real scorer; needs `make up` |
 | `make demo` | Show drift, retraining, rollout and rollback on the real data, more than an hour; needs `make up`, `make data` and the Parquet file |
-| `make demo FAST=1` | The same on the test fixture in less than 15 minutes; needs only `make up` |
+| `make demo FAST=1` | The same on the test fixture in 12 to 17 minutes; needs only `make up` |
 | `make demo PRESENTER=1` | The same with a pause and a talking point before each step; add `DRY_RUN=1` to only print them |
 | `make demo-reset` | Clean state for the demo: version 1 as champion, canary share 0; **deletes every decision, label and card state** |
 | `make demo-open` | Open the console, Grafana, MLflow and Prefect in the browser |
@@ -61,7 +62,9 @@ Run `make help` for the full list.
 | `make verify-t32` | Check the console API: login, decision stream, queue, verdicts and model status; needs `make up` |
 | `make verify-t33` | Check the console without services and take the pictures in `docs/images/console/` again |
 | `make verify-t34` | Check the console in a browser, also the way from a replay to a stored label; needs `make up`, but no champion and no `make api` |
-| `make verify-t31-latency` | Check that the latest steady p99 in `docs/results.md` is at most 20% above the first; by hand only, after `make load-test MODE=steady` |
+| `make verify-t35-compose` | Check the console container: pages, forwarded routes and the stream; needs `make up` and a champion |
+| `make verify-t35` | The same, then `make kind-up` and the browser tests through the Ingress |
+| `make verify-t31-latency` | Check that the latest steady p99 in `docs/results.md` is at most 20% above the first on the same machine; by hand only, after `make load-test MODE=steady` |
 | `make train-baseline` | Train the baseline and log it to the MLflow server |
 | `uv run python -m fraudstream.training.train_baseline --offline` | The same, logged to `mlruns/` |
 | `make train` | Tune, train, register and gate a model; `--trials` sets the number of trials |
@@ -274,8 +277,8 @@ A dead letter with the header `source_offset` is shortened. To read the whole me
 `docker compose exec redpanda rpk topic consume transactions -p <partition> -o <offset> -n 1`.
 
 `make kind-up` needs Docker, kubectl, [kind](https://kind.sigs.k8s.io/) and `.env`, but not `make up`.
-It makes `kind-fraudstream` the current context of kubectl. No port of the host is used; to open a
-service, forward one, for example Grafana:
+It makes `kind-fraudstream` the current context of kubectl. The console is at `http://127.0.0.1:8088`,
+with the login in `.env`. To open another service, forward a port, for example of Grafana:
 
 ```bash
 kubectl config set-context kind-fraudstream --namespace=fraudstream
@@ -285,6 +288,9 @@ kubectl port-forward service/fraudstream-grafana 13000:3000  # then open http://
 ```
 
 After a change to the code or a manifest, run `make kind-up` again. It keeps the data and the champion.
+`KIND_CLUSTER_NAME=<name> make kind-up` in Git Bash makes a second cluster beside the first. Only one
+of them can run at a time, because both use port 8088. `make kind-down` takes the same variable.
+
 The first champion there comes from the test fixture. To train on the real data instead, forward
 MLflow with `kubectl port-forward service/fraudstream-mlflow 15000:5000`, then run
 `MLFLOW_TRACKING_URI=http://127.0.0.1:15000 make train` in Git Bash. This needs Prefect from `make up`.
@@ -343,8 +349,11 @@ variable is required.
 
 ## Console
 
-`make api`, then `make console`, then log in with `CONSOLE_USERNAME` and the password behind
-`CONSOLE_PASSWORD_HASH`. Every npm command also works in the Windows Command Prompt:
+`make console-container`, then open `http://127.0.0.1:8081` and log in with `CONSOLE_USERNAME` and the
+password behind `CONSOLE_PASSWORD_HASH`. Run it again after a change to `frontend/`.
+
+To develop, use `make api`, then `make console`, which shows each change at once.
+Every npm command also works in the Windows Command Prompt:
 
 ```bat
 cd frontend
@@ -389,7 +398,7 @@ The services listen on 127.0.0.1 only.
 | 5000 | MLflow |
 | 4173 | Built console, only during the browser tests |
 | 4174 | API of the review flow's browser test, only while it runs |
-| 5173 | Analyst console, `make console` |
+| 5173 | Analyst console from its source, `make console` |
 | 5432 | Postgres |
 | 6379 | Redis |
 | 8000 | Scorer metrics, at `/metrics` |
@@ -400,6 +409,8 @@ The services listen on 127.0.0.1 only.
 | 8005 | Alerts from Alertmanager to `make retrain-trigger`, at `/alerts` |
 | 8006 | Rollbacks of `make retrain-trigger`, at `/metrics` |
 | 8007 | Rollbacks of `make rollout` and `make force-bad-challenger`, at `/metrics` |
+| 8081 | Analyst console in its container |
+| 8088 | Analyst console in the kind cluster |
 | 9090 | Prometheus |
 | 9092 | Redpanda (Kafka API) |
 | 9093 | Alertmanager |
@@ -413,8 +424,12 @@ The services listen on 127.0.0.1 only.
 | `make kind-up` says `set CONSOLE_... in .env` | `.env` is older than the console | The same |
 | Login works, but the next request gets a 401 | The browser drops the secure cookie, because the page is neither HTTPS nor on this machine | Open the console through 127.0.0.1 or HTTPS |
 | Playwright says that `http://127.0.0.1:4173` is already used | A killed test run left its console server | End the `node` process on port 4173 |
-| `Port 5173 is already in use` | Another console or Vite server runs | Stop it. The port is fixed, because `make demo-open` opens it |
+| `Port 5173 is already in use` | Another console or Vite server runs | Stop it. The port is fixed, so that the console never starts at an unknown address |
 | The console says that the API does not answer | The API is not on the address in `frontend/.env.development` | Run `make api`, or see [Console](#console) |
+| The console container answers `/api` with 502 | The API has stopped or is still starting | `docker compose logs api`, then `make console-container` |
+| `make kind-up` says that the cluster does not publish the port of the console | The cluster is older than the Ingress | `make kind-down`, which deletes its data, then `make kind-up` |
+| `make verify-t35` says that the cluster has decisions of other replays | The browser test would judge one of them | Delete them, or use a new cluster with `KIND_CLUSTER_NAME` |
+| Login in kind fails after a killed `make verify-t35` | Its temporary login is still in the Secret | Run `make kind-up` |
 | `open_alerts` is null | Prometheus does not answer | Run `make up` |
 | `required variable ... is missing a value` | There is no `.env` | Copy `.env.example` to `.env` |
 | `port is already allocated` | Another program uses the port | Stop it, then run `make up` |

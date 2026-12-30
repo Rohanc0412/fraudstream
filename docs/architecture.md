@@ -399,8 +399,18 @@ The requests are on the [API](api.md#console-endpoints) page, the reasons in
 
 ## Analyst console
 
-A React application in `frontend/`. `make console` serves it with Vite, which forwards `/api` to the
-API, so the browser sees one origin and sends the session cookie.
+A React application in `frontend/`. In its container, nginx serves the build and forwards `/api` to
+the API, so the browser sees one origin and sends the session cookie. It passes each decision of the
+stream on at once. `make console-container` starts it, and `make console` serves the source with Vite
+for development, with the same forwarding.
+
+```mermaid
+flowchart LR
+    browser[Browser] -->|port 8081| compose[nginx in Docker Compose]
+    browser -->|port 8088| ingress[Ingress, Contour] --> kind[nginx in kind]
+    compose -->|/api only| api[API]
+    kind -->|/api only| service[API of the cluster]
+```
 
 | Page | Reads | Behaviour |
 | --- | --- | --- |
@@ -425,7 +435,9 @@ flowchart LR
     api -->|verdict| labels[labels table]
 ```
 
-[ADR-0057](decisions.md#adr-0057-the-browser-test-starts-its-own-backend) has the reasons.
+[ADR-0057](decisions.md#adr-0057-the-browser-test-starts-its-own-backend) has the reasons. In
+`make verify-t35`, the same test runs through the Ingress of the kind cluster and uses its scorer, API
+and tables, see [ADR-0058](decisions.md#adr-0058-nginx-serves-the-console-and-contour-the-ingress).
 
 ![Live feed](images/console/live-feed-paper.png)
 
@@ -535,7 +547,7 @@ minus the offset that the group `fraudstream-scorer` has committed, both from Re
 | Database migrations | `migrations/`, applied by `src/fraudstream/clients/postgres.py` | Built |
 | Local services | `docker-compose.yml` | Built |
 | API | `src/fraudstream/serving/api/` | Built: health check, `POST /score` and the console API with a login |
-| Analyst console | `frontend/` | Built; served by Vite on the host, not in a container |
+| Analyst console | `frontend/`, `deploy/docker/frontend.Dockerfile` | Built; nginx in a container, or Vite on the host for development |
 | Scripted demo | `scripts/run_demo.py`, `scripts/demo_*.py` | Built; runs on the host |
 | Load tests | `scripts/run_load_test.py`, `load_tests/score_endpoint.js` | Built |
 | Kubernetes manifests | `deploy/k8s/` | Built for kind |
@@ -543,12 +555,11 @@ minus the offset that the group `fraudstream-scorer` has committed, both from Re
 | Event-time clock | `src/fraudstream/sim_clock.py` | Built |
 | Settings | `src/fraudstream/settings.py` | Built |
 | JSON logging | `src/fraudstream/logging_config.py` | Built |
-| Other stages under `src/fraudstream/` | One package per pipeline stage | Not built |
 
 ## Local services
 
-`make up` starts these containers, except the scorer and the API, which `make scorer` and
-`make api` start. They reach each
+`make up` starts these containers, except the scorer, the API and the console, which
+`make scorer`, `make api` and `make console-container` start. They reach each
 other by service name; programs on the host use the published ports, which are open on 127.0.0.1
 only.
 
@@ -561,6 +572,7 @@ only.
 | Prefect | Pipeline scheduling and run history | `prefect:4200` | `prefect-data` |
 | Scorer | Scoring consumer, metrics on port 8000 | `scorer:8000` | None |
 | API | `POST /score` and the console API | `api:8000` | None |
+| Frontend | The analyst console; forwards `/api` to the API | `frontend:8080` | None |
 | Prometheus | Scrapes itself, Redpanda, the scorer and, on the host, the drift, label and rollout pipelines | `prometheus:9090` | `prometheus-data` |
 | Alertmanager | Sends alerts to the retrain trigger on the host | `alertmanager:9093` | `alertmanager-data` |
 | Grafana | Dashboards from Git, with Prometheus as the data source | `grafana:3000` | `grafana-data` |
@@ -568,12 +580,13 @@ only.
 ## Kubernetes
 
 `make kind-up` runs the same services in the namespace `fraudstream` of a local kind cluster, except
-Prefect. The manifests are in `deploy/k8s/base`; `overlays/kind` sets the image tags.
+Prefect. The manifests are in `deploy/k8s/base`; `overlays/kind` sets the image tags
+and adds the Ingress of the console, at `http://127.0.0.1:8088`.
 
 ```mermaid
 flowchart LR
     services[Services] --> setup[Jobs: topics, migrations] --> champion[First champion, if none]
-    champion --> application[Scorer, API]
+    champion --> application[Scorer, API, console]
 ```
 
 | Resource | Kind | Address in the cluster | Volume |
@@ -586,6 +599,7 @@ flowchart LR
 | `fraudstream-grafana` | Deployment | `fraudstream-grafana:3000` | None |
 | `fraudstream-scorer` | Deployment with autoscaler, 1 to 6 pods | `fraudstream-scorer:8000` | None |
 | `fraudstream-api` | Deployment | `fraudstream-api:8000` | None |
+| `fraudstream-frontend` | Deployment and Ingress | `fraudstream-frontend:8080` | None |
 | `fraudstream-create-topics`, `fraudstream-migrate` | Job | | None |
 
 The autoscaler adds scorer pods while they use more than 70% of the CPU they request. All pods share

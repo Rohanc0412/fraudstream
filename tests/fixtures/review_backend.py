@@ -14,7 +14,7 @@ import json
 import secrets
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, redirect_stdout
+from contextlib import AbstractContextManager, contextmanager, redirect_stdout
 from datetime import date, timedelta
 from uuid import uuid4
 
@@ -45,6 +45,9 @@ REPLAY_DAY = date(2019, 1, 14)
 # One simulated hour per second: the replay of the day is still running when the feed has connected.
 REPLAY_SPEED = 3_600
 
+# The login, and the function behind each request.
+type Backend = tuple[dict[str, str], dict[str, Callable[[], object]]]
+
 
 def replay(scorer: Scorer, transactions: pd.DataFrame) -> int:
     """Send the transactions and wait until each has a decision; returns their number."""
@@ -66,7 +69,7 @@ def read_labels(settings: Settings) -> list[dict[str, object]]:
 
 
 @contextmanager
-def run_backend(port: int) -> Iterator[tuple[dict[str, str], dict[str, Callable[[], object]]]]:
+def run_backend(port: int) -> Iterator[Backend]:
     """Start everything; yields the login and what can be asked for."""
     clean = pseudonymize_transactions(read_transactions(FIXTURE_PATH), secrets.token_hex())
     day = select_period(clean, REPLAY_DAY, REPLAY_DAY + timedelta(days=1))
@@ -89,21 +92,25 @@ def run_backend(port: int) -> Iterator[tuple[dict[str, str], dict[str, Callable[
             )
 
 
-def main() -> None:
-    """Answer the browser test until it closes stdin."""
-    parser = argparse.ArgumentParser(description="Backend of the review flow's browser test.")
-    parser.add_argument("--port", type=int, required=True)
-    port = parser.parse_args().port
+def answer_requests(backend: AbstractContextManager[Backend]) -> None:
+    """Start a backend and answer the browser test until it closes stdin."""
     answers = sys.stdout
 
     def answer(value: object) -> None:
         print(json.dumps(value), file=answers, flush=True)
 
     # MLflow and uvicorn print to stdout too, which is only for answers.
-    with redirect_stdout(sys.stderr), run_backend(port) as (login, requests):
+    with redirect_stdout(sys.stderr), backend as (login, requests):
         answer(login)
         for line in sys.stdin:
             answer(requests[line.strip()]())
+
+
+def main() -> None:
+    """Read the port and answer the browser test."""
+    parser = argparse.ArgumentParser(description="Backend of the review flow's browser test.")
+    parser.add_argument("--port", type=int, required=True)
+    answer_requests(run_backend(parser.parse_args().port))
 
 
 if __name__ == "__main__":

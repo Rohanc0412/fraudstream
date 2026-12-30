@@ -29,7 +29,7 @@ export default defineConfig(({ mode }) => ({
   resolve: { tsconfigPaths: true },
   server: {
     host: HOST,
-    // `make demo-open` opens this port, so another one must not be chosen silently.
+    // The docs name this port, so another one must not be chosen silently.
     port: 5173,
     strictPort: true,
     proxy: forwardApi(mode),

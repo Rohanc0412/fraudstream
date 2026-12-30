@@ -1,0 +1,70 @@
+# nginx in the console container: serves the build and forwards /api to the API, so that the browser
+# sees one origin and sends the session cookie. At the start, the entrypoint of the image fills in
+# API_ADDRESS and the DNS server and writes the result to /tmp, the only folder that can be written.
+worker_processes 2;
+pid /tmp/nginx.pid;
+error_log /dev/stderr warn;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    server_tokens off;
+    access_log /dev/stdout;
+    sendfile on;
+    # Never the decision stream: its type is not in the list.
+    gzip on;
+    gzip_types text/css text/javascript application/javascript image/svg+xml;
+
+    client_body_temp_path /tmp/client_body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+
+    # Looks the API up again and again, because a new container gets a new address.
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=5s ipv6=off;
+    upstream api {
+        zone api 64k;
+        server ${API_ADDRESS} resolve;
+    }
+
+    server {
+        listen 8080;
+        root /usr/share/nginx/html;
+
+        # Only /api, because the API has no login on its other routes.
+        location /api/ {
+            proxy_pass http://api;
+            proxy_http_version 1.1;
+            # A reused connection may be one that the API is just closing; a verdict would then fail.
+            proxy_set_header Connection close;
+            proxy_set_header Host $http_host;
+            # Sends each event of the decision stream on at once. The API sends a comment every 15
+            # seconds, so the limit of 60 seconds without data never ends a stream.
+            proxy_buffering off;
+        }
+
+        # The build puts a hash of the content into these names.
+        location /assets/ {
+            add_header Cache-Control "public, max-age=31536000, immutable";
+            try_files $uri =404;
+        }
+
+        # React Router knows the pages. A cached index.html would name assets that are gone.
+        location / {
+            add_header Cache-Control no-cache;
+            try_files $uri /index.html;
+        }
+
+        # Health of nginx only: a restart would not bring back a missing API.
+        location = /healthz {
+            access_log off;
+            default_type text/plain;
+            return 200 ok;
+        }
+    }
+}

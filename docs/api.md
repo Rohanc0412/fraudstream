@@ -11,8 +11,8 @@ in a page cannot read the cookie, other sites cannot send it, and browsers send 
 to this machine.
 
 `POST /score` and `GET /healthz` have no login. `make api` therefore publishes port 8002 on 127.0.0.1
-only, and nothing outside the Kubernetes cluster can reach the API there. A proxy that makes the
-console public must forward only `/api`.
+only. The [console container](architecture.md#analyst-console) forwards only `/api`, and in Kubernetes
+the Ingress leads only to it, so nothing outside the cluster can reach `/score` there.
 
 ## Health check
 

@@ -54,6 +54,10 @@ spec:
           livenessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 20
+          # The Service sends requests here for a moment after the pod is told to stop.
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
           volumeMounts:
             # MLflow downloads the models to this folder.
             - { name: tmp, mountPath: /tmp }

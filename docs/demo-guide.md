@@ -7,8 +7,7 @@ Purpose: give a presenter the steps to show drift, retraining, rollout and rollb
 ```bash
 make up          # start the services
 make demo-reset  # version 1 as champion, no decisions, canary share 0
-make api         # start the API for the console
-make console     # start the console; keep it running and continue in a second terminal
+make console-container  # start the API and the console
 make demo-open   # open the browser tabs
 make demo FAST=1 PRESENTER=1
 ```
@@ -17,7 +16,7 @@ make demo FAST=1 PRESENTER=1
 replays. `make demo` refuses to start on data of other replays; `make demo-reset` is the way to say
 that it may go. The model of `make train` is never touched, because the demo has a model of its own.
 
-`FAST=1` takes about 13 minutes plus the time you talk. It uses the test fixture and shortens the
+`FAST=1` takes 12 to 17 minutes plus the time you talk. It uses the test fixture and shortens the
 label delay, the capture window and the cooldown. Every limit is the normal one. Without `FAST=1`,
 the demo uses the real data and the normal windows, and takes about 70 minutes.
 

@@ -53,6 +53,7 @@ test("a flagged transaction from the replay is marked as fraud", async ({ page }
 
   await page.getByRole("link", { name: "Review queue" }).click();
   const before = await readOpenCases(page);
+  expect(before, "the replay has flagged transactions").not.toHaveLength(0);
   const [transNum = ""] = before;
   const openCase = page.getByRole("button", { name: transNum, exact: true });
   await openCase.click();

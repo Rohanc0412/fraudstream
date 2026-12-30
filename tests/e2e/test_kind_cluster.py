@@ -1,30 +1,30 @@
 """End-to-end test: the deployment that `make kind-up` has made in the local kind cluster.
 
-The replay goes through the real topics and tables of the cluster. Its cards and transaction numbers
-are new in each run, and its rows are deleted afterwards.
+The replay goes through the real topics and tables of the cluster, see fixtures/kind_replay.py.
 """
 
 import json
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import pytest
 
-from scripts.kind_up import FIXTURE_REPLAY, kubectl, run_jobs, wait_for_rollouts
+from scripts.kind_up import kubectl, wait_for_rollouts
 from tests.fixtures.isolated_scorer import transactions, wait_until
+from tests.fixtures.kind_replay import (
+    clean_up_replay,
+    match_run,
+    query_postgres,
+    replay_day,
+    select_replayed,
+)
 
 __all__ = ["transactions"]
 
 pytestmark = pytest.mark.e2e
 
-# The arguments of the Job fraudstream-fixture-replay name the same day.
-DAY = "2019-02-20"
-# The replayer needs rows in every split of the profile. The day after DAY shows that --end works.
-OTHER_DAYS = ("2019-01-01", "2019-01-31", "2019-02-10", "2019-02-21")
-FIXTURE_CONFIG_MAP = "fraudstream-fixture-replay"
-DEPLOYMENTS = {"scorer", "api", "mlflow", "prometheus", "grafana"}
+DEPLOYMENTS = {"scorer", "api", "frontend", "mlflow", "prometheus", "grafana"}
 STATEFUL_SETS = {"redpanda", "redis", "postgres"}
 
 
@@ -33,31 +33,12 @@ def list_items(kind: str) -> list[dict[str, Any]]:
     return json.loads(kubectl("get", kind, "--output=json"))["items"]
 
 
-def query_postgres(statement: str) -> str:
-    """Run SQL in the Postgres pod and return the plain result."""
-    psql = 'psql --username="$POSTGRES_USER" --dbname=fraud --no-align --tuples-only --quiet'
-    return kubectl(
-        "exec", "--stdin", "fraudstream-postgres-0", "--", "sh", "-c", psql, stdin=statement
-    ).strip()
-
-
 @pytest.fixture
-def replayed_day(transactions: pd.DataFrame, tmp_path: Path) -> Iterator[pd.DataFrame]:
+def replayed_day(transactions: pd.DataFrame) -> Iterator[pd.DataFrame]:
     """The transactions of DAY, after the replay Job has sent them."""
-    days = transactions["ts"].dt.strftime("%Y-%m-%d")
-    path = tmp_path / "transactions.parquet"
-    transactions[days.isin([DAY, *OTHER_DAYS])].to_parquet(path, index=False)
-    kubectl("delete", "configmap", FIXTURE_CONFIG_MAP, "--ignore-not-found")
-    kubectl("create", "configmap", FIXTURE_CONFIG_MAP, f"--from-file={path}")
-    # Every number starts with the token of this run.
-    is_from_this_run = f"trans_num LIKE '{transactions['trans_num'].iloc[0].split('-')[0]}-%'"
-    try:
-        run_jobs(FIXTURE_REPLAY)
-        yield transactions[days == DAY]
-    finally:
-        kubectl("delete", "job,configmap", FIXTURE_CONFIG_MAP, "--ignore-not-found")
-        for table in ("decisions", "labels"):
-            query_postgres(f"DELETE FROM {table} WHERE {is_from_this_run}")  # noqa: S608
+    with clean_up_replay(transactions):
+        replay_day(transactions)
+        yield select_replayed(transactions)
 
 
 def test_every_workload_is_rolled_out() -> None:
@@ -126,8 +107,7 @@ def test_prometheus_target_is_up(job: str) -> None:
 
 
 def test_replayed_day_gives_one_decision_per_transaction(replayed_day: pd.DataFrame) -> None:
-    token = replayed_day["trans_num"].iloc[0].split("-")[0]
-    count = f"SELECT count(*) FROM decisions WHERE trans_num LIKE '{token}-%'"  # noqa: S608
+    count = f"SELECT count(*) FROM decisions WHERE {match_run(replayed_day)}"  # noqa: S608
 
     wait_until(lambda: int(query_postgres(count)) >= len(replayed_day), "decision for each")
 

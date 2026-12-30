@@ -1,0 +1,19 @@
+# The console at http://127.0.0.1:8088. Everything goes to its nginx, which forwards only /api, so
+# POST /score, which has no login, stays inside the cluster.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fraudstream-frontend
+  labels:
+    fraudstream/step: application
+spec:
+  ingressClassName: contour
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fraudstream-frontend
+                port: { name: http }

@@ -1,0 +1,7 @@
+# Contour, the controller that serves the Ingress; kind has none. Separate from the overlay, because
+# it has a namespace of its own. Its Envoy listens on port 80 of the node.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - https://raw.githubusercontent.com/projectcontour/contour/v1.34.0/examples/render/contour.yaml
