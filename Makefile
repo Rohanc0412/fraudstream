@@ -64,7 +64,9 @@ scan-secrets: ## Search every commit for secrets with gitleaks
 # values, but only for models from our own registry (ADR-0054, checked on 2026-12-27).
 # CVE-2026-137940: Pillow, used by Matplotlib, divides the pixels of a manipulated image. This code
 # opens no images (ADR-0038, checked on 2026-12-24).
-IGNORED_VULNERABILITIES := CVE-2026-92786 CVE-2026-137940
+# GHSA-g75f-g53v-794x: bleach, used by the Kaggle command, is slow at finding email addresses in long
+# text. The Kaggle command does not use that function (ADR-0038, checked on 2026-12-30).
+IGNORED_VULNERABILITIES := CVE-2026-92786 CVE-2026-137940 GHSA-g75f-g53v-794x
 audit-packages: ## Search the installed Python packages for known vulnerabilities
 	uv run pip-audit --skip-editable $(addprefix --ignore-vuln ,$(IGNORED_VULNERABILITIES))
 
