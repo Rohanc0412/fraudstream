@@ -4,6 +4,8 @@ import json
 from collections import deque
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -105,6 +107,15 @@ def test_select_model_inputs_drops_other_columns_and_fixes_category_levels() -> 
     assert list(inputs) == list(FEATURE_NAMES)
     assert list(inputs["category"].cat.categories) == load_categories()
     assert inputs["category"].iloc[0] == "travel"
+
+
+@pytest.mark.unit
+def test_select_model_inputs_reads_no_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    table = pd.DataFrame([compute_features(create_event(), CardState())])
+    # The scorer calls it for every transaction.
+    monkeypatch.setattr(Path, "read_text", Mock(side_effect=AssertionError("read a file")))
+
+    assert len(select_model_inputs(table)) == 1
 
 
 @pytest.mark.unit
