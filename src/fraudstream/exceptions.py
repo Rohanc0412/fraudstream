@@ -32,6 +32,10 @@ class DemoError(FraudStreamError):
     """Raised when a step of the scripted demo does not have its expected outcome."""
 
 
+class DocumentationError(FraudStreamError):
+    """Raised when a page in docs/ or the README lacks something that a script reads from it."""
+
+
 class EventDeliveryError(FraudStreamError):
     """Raised when Kafka does not accept a message."""
 

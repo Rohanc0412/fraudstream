@@ -14,7 +14,7 @@ from scripts.demo_script import StepText, load_step_texts
 
 pytestmark = pytest.mark.unit
 
-TEXTS = [StepText(1, "One", "a", "b", "c"), StepText(2, "Two", "d", "e", "f")]
+TEXTS = [StepText(1, "One", "5 s", "a", "b", "c"), StepText(2, "Two", "5 s", "d", "e", "f")]
 
 
 @pytest.fixture

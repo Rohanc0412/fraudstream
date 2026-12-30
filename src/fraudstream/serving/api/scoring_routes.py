@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from threading import Event
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, Body, Depends, FastAPI, Request, status
 from redis import Redis
 
 from fraudstream.clients.mlflow import select_server
@@ -23,6 +23,26 @@ from fraudstream.settings import Settings
 from fraudstream.training.train_baseline import load_model_config
 
 router = APIRouter()
+EXAMPLE_TRANSACTION = {
+    "trans_num": "example-1",
+    "card_id": "0123456789abcdef" * 4,
+    "ts": "2020-07-01T12:00:00Z",
+    "amt": 57.96,
+    "category": "misc_pos",
+    "merchant": "Example",
+    "merch_lat": 40.1,
+    "merch_long": -74.2,
+    "lat": 40.0,
+    "long": -74.0,
+    "city": "Example",
+    "state": "NJ",
+    "zip": 8701,
+    "city_pop": 1000,
+    "gender": "F",
+    "dob": "1980-01-01",
+    "job": "Engineer",
+    "unix_time": 1593604800,
+}
 
 
 class TransactionScorer:
@@ -93,11 +113,24 @@ def get_scorer(request: Request) -> TransactionScorer:
 
 
 # Not async: scoring blocks, so FastAPI runs it in a thread and goes on accepting requests.
-@router.post("/score")
+@router.post(
+    "/score",
+    response_description="The decision",
+    responses={
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {
+            "description": "Redis does not answer, or a rollout key in it is invalid"
+        }
+    },
+)
 def answer_score(
-    event: TransactionEvent, scorer: Annotated[TransactionScorer, Depends(get_scorer)]
+    event: Annotated[TransactionEvent, Body(examples=[EXAMPLE_TRANSACTION])],
+    scorer: Annotated[TransactionScorer, Depends(get_scorer)],
 ) -> DecisionEvent:
-    """Score a transaction. Nothing is stored, so the same request can be sent again.
+    """Decide one transaction as the scoring consumer would now, without storing anything.
+
+    It runs the same code with the card state in Redis, the live models and the canary share. No
+    decision, card state or shadow score is stored and nothing goes to Kafka, so a request can be
+    repeated. A card that Redis does not know is scored as one without earlier transactions.
 
     Args:
         event: Transaction in the form of a message on the ``transactions`` topic.

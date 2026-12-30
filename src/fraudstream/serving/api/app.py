@@ -17,6 +17,14 @@ from fraudstream.serving.api.auth import login_router
 
 HEALTH_PATH = "/healthz"
 CONSOLE_PREFIX = "/api"
+# Shown on the page docs/api.md, which scripts/generate_api_docs.py writes from the schema.
+DESCRIPTION = """Scores single transactions and serves the analyst console.
+
+The endpoints below `/api` need a login. `POST /score` and `GET /healthz` have none. `make api`
+therefore publishes port 8002 on 127.0.0.1 only. The console container forwards only `/api`, and in
+Kubernetes the Ingress leads only to that container, so nothing outside the cluster can use
+`/score`.
+"""
 
 
 @asynccontextmanager
@@ -40,8 +48,10 @@ def create_app() -> FastAPI:
     Returns:
         An application that connects to the services when a server starts it.
     """
-    app = FastAPI(title="FraudStream", lifespan=open_connections)
-    app.add_api_route(HEALTH_PATH, read_health, methods=["GET"])
+    app = FastAPI(title="FraudStream", description=DESCRIPTION, lifespan=open_connections)
+    app.add_api_route(
+        HEALTH_PATH, read_health, methods=["GET"], response_description="The process is running"
+    )
     app.include_router(scoring_routes.router)
     app.include_router(login_router, prefix=CONSOLE_PREFIX)
     app.include_router(console_routes.router, prefix=CONSOLE_PREFIX)

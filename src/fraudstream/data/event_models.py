@@ -79,6 +79,26 @@ class TransactionEvent(BaseModel):
     It has every column that ingestion writes, except the label. Unknown fields are rejected, so an
     event with is_fraud is invalid. Error messages leave out the values, because they can end up in
     logs.
+
+    Attributes:
+        trans_num: ID of the transaction.
+        card_id: Pseudonym of the card, never its number.
+        ts: Event time, with a timezone.
+        amt: Amount in dollars.
+        category: Merchant category from config/categories.yaml.
+        merchant: Name of the merchant.
+        merch_lat: Latitude of the merchant.
+        merch_long: Longitude of the merchant.
+        lat: Latitude of the card holder's home.
+        long: Longitude of the card holder's home.
+        city: City of the card holder.
+        state: State of the card holder.
+        zip: Postal code of the card holder.
+        city_pop: Population of that city.
+        gender: Gender of the card holder, as in the source data.
+        dob: Birth date of the card holder, YYYY-MM-DD.
+        job: Occupation of the card holder.
+        unix_time: Time as given in the source data, which is years behind ts; not used.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)

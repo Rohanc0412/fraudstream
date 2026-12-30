@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from fraudstream.exceptions import LoadTestError
+from fraudstream.exceptions import DocumentationError, LoadTestError
 from scripts.run_load_test import RESULTS_HEADER
 from scripts.verify.check_latency import main, parse_latency
 
@@ -84,5 +84,5 @@ def test_main_without_table_raises(tmp_path: Path) -> None:
     path = tmp_path / "results.md"
     path.write_text("# Results\n", encoding="utf-8")
 
-    with pytest.raises(LoadTestError, match="no table"):
+    with pytest.raises(DocumentationError, match="no table"):
         main(["--results", str(path)])

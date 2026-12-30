@@ -27,7 +27,7 @@ from fraudstream.data.event_models import TRANS_NUM_PATTERN, DecisionEvent
 from fraudstream.logging_config import get_logger
 from fraudstream.monitoring.metrics import fetch_firing_alerts
 from fraudstream.registry.model_aliases import CHALLENGER, CHAMPION, ModelAliases
-from fraudstream.serving.api.auth import read_epoch_seconds, require_analyst
+from fraudstream.serving.api.auth import read_epoch_seconds, require_analyst, session_cookie
 from fraudstream.serving.api.schemas import AnalystLabel, ModelStatus, OpenAlert, QueuePage
 from fraudstream.serving.model_router import read_rollout_controls
 from fraudstream.settings import ConsoleSettings, Settings
@@ -68,7 +68,13 @@ UPSERT_ANALYST_LABEL = """
     WHERE labels.is_fraud IS DISTINCT FROM EXCLUDED.is_fraud
 """
 
-router = APIRouter(dependencies=[Depends(require_analyst)])
+router = APIRouter(
+    dependencies=[Depends(session_cookie), Depends(require_analyst)],
+    responses={
+        status.HTTP_401_UNAUTHORIZED: {"description": "No valid session"},
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {"description": "A service does not answer"},
+    },
+)
 
 
 class ConsoleBackend(NamedTuple):
@@ -143,14 +149,20 @@ def get_connection(backend: Backend) -> Iterator[psycopg.Connection]:
 Connection = Annotated[psycopg.Connection, Depends(get_connection)]
 
 
-@router.get("/stream/decisions", response_class=EventSourceResponse)
+@router.get(
+    "/stream/decisions",
+    response_class=EventSourceResponse,
+    response_description="Events with a DecisionEvent as JSON in `data`",
+)
 async def stream_decisions(
     backend: Backend, session_ends_at: Annotated[int, Depends(require_analyst)]
 ) -> AsyncIterator[ServerSentEvent]:
     """Send every new decision as a server-sent event until the client leaves.
 
-    Each connection has a consumer group of its own, so every client gets all decisions. The group
-    commits nothing, so nothing of it stays in Kafka.
+    The stream starts with the first decision after the connection. A comment is sent every 15
+    seconds without a decision. The stream ends with the session; a browser then connects again and
+    gets a 401. Each connection has a consumer group of its own, so every client gets all decisions.
+    The group commits nothing, so nothing of it stays in Kafka.
 
     Args:
         backend: Backend of the application.
@@ -182,7 +194,7 @@ async def stream_decisions(
         asyncio.get_running_loop().run_in_executor(None, consumer.close)
 
 
-@router.get("/queue")
+@router.get("/queue", response_description="One page of the queue")
 def read_queue(
     connection: Connection,
     status: Literal["open"] = "open",  # noqa: ARG001 - only open decisions are listed so far
@@ -193,10 +205,11 @@ def read_queue(
 
     Args:
         connection: Connection to the database with the decisions and labels tables.
-        status: Which decisions to list.
+        status: Which decisions to list; only ``open`` exists.
         limit: Largest number of decisions on the page.
         before: ``next_before`` of the previous page. Unlike a page number, it neither repeats nor
-            skips a decision when new ones arrive or some are judged meanwhile.
+            skips a decision when new ones arrive or some are judged meanwhile. An unknown value
+            gives an empty page.
 
     Returns:
         The page.
@@ -208,9 +221,16 @@ def read_queue(
     return QueuePage(items=items, next_before=items[-1].trans_num if len(rows) > limit else None)
 
 
-@router.post("/labels")
+@router.post(
+    "/labels",
+    response_description="The verdict that is now stored",
+    responses={status.HTTP_404_NOT_FOUND: {"description": "The transaction has no decision"}},
+)
 def store_label(verdict: AnalystLabel, connection: Connection) -> AnalystLabel:
     """Store an analyst's verdict. Sending it again changes nothing; another verdict replaces it.
+
+    Any transaction with a decision can be judged, also an approved one. The chargeback label of the
+    transaction stays as it is.
 
     Args:
         verdict: Transaction and label.
@@ -235,7 +255,7 @@ def store_label(verdict: AnalystLabel, connection: Connection) -> AnalystLabel:
     return verdict
 
 
-@router.get("/model/status")
+@router.get("/model/status", response_description="The status")
 def read_model_status(backend: Backend) -> ModelStatus:
     """Tell which models are live, how the traffic is divided and what is wrong.
 

@@ -12,18 +12,34 @@ from fraudstream.data.event_models import TRANS_NUM_PATTERN, DecisionEvent
 
 
 class LoginRequest(BaseModel):
-    """Name and password of the analyst."""
+    """Name and password of the analyst.
 
-    model_config = ConfigDict(extra="forbid")
+    Attributes:
+        username: Name of the one account.
+        password: Its password, at most 72 bytes.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"examples": [{"username": "analyst", "password": "<password>"}]},
+    )
 
     username: str
     password: SecretStr
 
 
 class AnalystLabel(BaseModel):
-    """An analyst's verdict on one transaction, as sent and as stored."""
+    """An analyst's verdict on one transaction, as sent and as stored.
 
-    model_config = ConfigDict(extra="forbid")
+    Attributes:
+        trans_num: ID of the transaction.
+        label: What the analyst found.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"examples": [{"trans_num": "example-1", "label": "fraud"}]},
+    )
 
     trans_num: str = Field(pattern=TRANS_NUM_PATTERN)
     label: Literal["fraud", "legit"]

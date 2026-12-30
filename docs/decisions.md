@@ -303,8 +303,8 @@ settings for the pipeline, not for test data.
 
 ### Context
 
-`card_id` must be the same in every run but must not reveal the card number (ADR-0006). There are few
-enough possible card numbers to hash them all and look up the result.
+`card_id` must be the same in every run but must not reveal the card number (ADR-0006). There are
+few enough possible card numbers to hash them all and look up the result.
 
 ### Decision
 
@@ -385,8 +385,8 @@ they need different boundaries. A gap or overlap between splits would lose rows 
 ### Decision
 
 `config/split.yaml` holds one profile per dataset, with only the first day of each split. A split
-ends where the next one starts, and `replay` has no end. `split_by_time` raises if a row comes before
-`train` or if a split would be empty.
+ends where the next one starts, and `replay` has no end. `split_by_time` raises if a row comes
+before `train` or if a split would be empty.
 
 ### Alternatives considered
 
@@ -410,8 +410,8 @@ file per value) unless an environment variable turns it back on, because it no l
 
 ### Decision
 
-`--offline` logs to `mlruns/mlflow.db`, a SQLite file, and keeps artifacts in `mlruns/artifacts`. Git
-ignores the folder. Offline runs need no `.env`. The choice of store is in `clients/mlflow.py`.
+`--offline` logs to `mlruns/mlflow.db`, a SQLite file, and keeps artifacts in `mlruns/artifacts`.
+Git ignores the folder. Offline runs need no `.env`. The choice of store is in `clients/mlflow.py`.
 
 ### Alternatives considered
 
@@ -441,7 +441,8 @@ in deterministic mode. The model is a native `Booster`, which MLflow stores as t
 
 - Early stopping on `val`: picks a good number of trees, but `val_pr_auc` would then be too high.
 - Weighting fraud rows: common for rare classes, but it distorts the predicted probabilities.
-- The scikit-learn wrapper `LGBMClassifier`: familiar, but it is stored as a serialized Python object.
+- The scikit-learn wrapper `LGBMClassifier`: familiar, but it is stored as a serialized Python
+  object.
 
 ### Consequences
 
@@ -478,9 +479,9 @@ Windows and in Linux CI.
 ### Context
 
 pandas 3.1 removed a private function that Evidently imports, so `import evidently` failed with
-pandas 3.1.2. On 2026-12-22 the newest Evidently, 0.7.23, still had the problem. Its metadata sets no
-upper limit on pandas, so the lock file accepted the pair. No code imported Evidently yet, so no test
-failed.
+pandas 3.1.2. On 2026-12-22 the newest Evidently, 0.7.23, still had the problem. Its metadata sets
+no upper limit on pandas, so the lock file accepted the pair. No code imported Evidently yet, so no
+test failed.
 
 ### Decision
 
@@ -511,14 +512,14 @@ failed.
 
 ### Context
 
-The batch builder and the scoring consumer must compute equal features (ADR-0002). The consumer keeps
-one state per card in Redis and may process a message again after a crash.
+The batch builder and the scoring consumer must compute equal features (ADR-0002). The consumer
+keeps one state per card in Redis and may process a message again after a crash.
 
 ### Decision
 
-`compute_features` reads the transaction and a `CardState` and changes neither. `update_state` returns
-a new state. The state keeps every transaction of the last 7 days, and each window is computed from
-that list. The average amount covers the card's whole history, from a count and a sum.
+`compute_features` reads the transaction and a `CardState` and changes neither. `update_state`
+returns a new state. The state keeps every transaction of the last 7 days, and each window is
+computed from that list. The average amount covers the card's whole history, from a count and a sum.
 
 Times are Unix seconds in the state. A transaction carries a timezone-aware datetime, as in
 `TxnSchema`; one without a timezone raises `DataValidationError`.
@@ -547,26 +548,27 @@ a restart. Batch jobs need the same features without a server.
 
 ### Decision
 
-A `StateStore` protocol has two implementations: `InMemoryStore`, a dictionary, and `RedisStore`, one
-JSON value per card at `card:{card_id}`. Every write sets the expiry to 8 days, one more than the
-longest window. One test compares their features over 1,000 events, with fakeredis in `make verify`
-and with the real Redis in `make verify-stack`.
+A `StateStore` protocol has two implementations: `InMemoryStore`, a dictionary, and `RedisStore`,
+one JSON value per card at `card:{card_id}`. Every write sets the expiry to 8 days, one more than
+the longest window. One test compares their features over 1,000 events, with fakeredis in `make
+verify` and with the real Redis in `make verify-stack`.
 
-`process` stores the state before it returns. The scoring consumer must write its decision before the
-state (ADR-0001), so it calls the separate steps instead.
+`process` stores the state before it returns. The scoring consumer must write its decision before
+the state (ADR-0001), so it calls the separate steps instead.
 
 ### Alternatives considered
 
 - A Redis sorted set of events per card: adds an event without rewriting the rest, but reading and
   updating a state takes several commands, and the format differs from `CardState`.
-- Pickle or MessagePack: smaller, but not readable in `redis-cli`, and pickle can run code when loaded.
+- Pickle or MessagePack: smaller, but not readable in `redis-cli`, and pickle can run code when
+  loaded.
 - No expiry: keeps lifetime averages, but also the states of cards that never return.
 
 ### Consequences
 
 - Each transaction rewrites the card's events of the last 7 days.
-- Redis counts the 8 days in wall-clock time, an exception to ADR-0003. A replay faster than real time
-  expires states later than event time would, which changes no window.
+- Redis counts the 8 days in wall-clock time, an exception to ADR-0003. A replay faster than real
+  time expires states later than event time would, which changes no window.
 - An expired card also loses `secs_since_last` and its lifetime average, while `InMemoryStore` keeps
   them. Features then differ from a batch build.
 - Keys also expire while Redis is stopped. After a pause of more than 8 days, replay from the start.
@@ -585,8 +587,8 @@ times.
 
 The batch builder passes each row, in order of `ts` and then `trans_num`, through `process` with an
 `InMemoryStore`. It writes one Parquet file, named after the SHA-256 of the input file, the split
-profile name and its boundaries. An existing file is reused. A new file gets its final name only when
-it is complete.
+profile name and its boundaries. An existing file is reused. A new file gets its final name only
+when it is complete.
 
 ### Alternatives considered
 
@@ -613,15 +615,15 @@ One overall score can hide a weak spot. Later stages need to compare models per 
 
 ### Decision
 
-`evaluate` reports PR-AUC and the recall at a false positive rate of at most 1%, overall, per category
-and per 6-hour part of the day in UTC. It writes the same content to `slices.json`. Each slice gets
-its own score threshold for the recall. If a slice has only fraud or only legitimate transactions, its
-metrics are `null`, but its row counts are still reported.
+`evaluate` reports PR-AUC and the recall at a false positive rate of at most 1%, overall, per
+category and per 6-hour part of the day in UTC. It writes the same content to `slices.json`. Each
+slice gets its own score threshold for the recall. If a slice has only fraud or only legitimate
+transactions, its metrics are `null`, but its row counts are still reported.
 
 ### Alternatives considered
 
-- Consecutive 6-hour periods: show changes over time, but `val` alone has over 360 of them, with about
-  three fraud rows each.
+- Consecutive 6-hour periods: show changes over time, but `val` alone has over 360 of them, with
+  about three fraud rows each.
 - One threshold for all slices: closer to serving, but a slice with higher scores would then exceed
   1% false positives.
 - Leaving out slices without fraud: shorter, but a missing category would look like an error.
@@ -631,8 +633,8 @@ metrics are `null`, but its row counts are still reported.
 
 - Readers of `slices.json` must handle `null`.
 - Slices with few fraud rows give unstable values, so read them together with `fraud_rows`.
-- The PR-AUC of random scores equals the fraud rate, which differs per slice. Compare a slice with the
-  same slice of another model, not with other slices.
+- The PR-AUC of random scores equals the fraud rate, which differs per slice. Compare a slice with
+  the same slice of another model, not with other slices.
 
 ## ADR-0026: Decline threshold with the lowest dollar cost
 
@@ -646,14 +648,16 @@ business meaning.
 A missed fraud costs its amount, and a declined legitimate transaction costs `fp_cost`, 15 dollars.
 `choose_thresholds` tries 0.01 to 0.99 in steps of 0.01 and keeps the cheapest value as the decline
 threshold. If several cost the same, it keeps the lowest. The review threshold is `review_fraction`,
-0.5, of the decline threshold. Both settings are in `config/model.yaml`. A score equal to a threshold
-counts as above it.
+0.5, of the decline threshold. Both settings are in `config/model.yaml`. A score equal to a
+threshold counts as above it.
 
 ### Alternatives considered
 
-- The threshold with the best F1 score: needs no cost, but treats a fraud of 5 dollars like one of 900.
+- The threshold with the best F1 score: needs no cost, but treats a fraud of 5 dollars like one of
+  900.
 - A cost in proportion to the declined amount: plausible, but needs data on lost customers.
-- Every distinct score as a candidate: finds the exact minimum, but fits the noise of `val` more closely.
+- Every distinct score as a candidate: finds the exact minimum, but fits the noise of `val` more
+  closely.
 
 ### Consequences
 
@@ -667,15 +671,15 @@ counts as above it.
 
 ### Context
 
-Tuning, thresholds and the final test each need rows the model has not learned from. The scorer needs
-every model version to carry its own thresholds.
+Tuning, thresholds and the final test each need rows the model has not learned from. The scorer
+needs every model version to carry its own thresholds.
 
 ### Decision
 
 One Prefect flow runs all steps. Optuna's TPE sampler tries 30 parameter sets, starting with the
-baseline's values. Each trial fits on `train` and stops when PR-AUC on `val` no longer improves.
-The final model uses the best parameters and number of trees, again on `train` only. The thresholds
-come from `val`, and the metric tags come from `holdout`. `false_decline_rate` is the share of legitimate
+baseline's values. Each trial fits on `train` and stops when PR-AUC on `val` no longer improves. The
+final model uses the best parameters and number of trees, again on `train` only. The thresholds come
+from `val`, and the metric tags come from `holdout`. `false_decline_rate` is the share of legitimate
 transactions that the decline threshold turns away.
 
 Version and tags are created in one call. The version gets no alias; the promotion gate sets those.
@@ -683,8 +687,8 @@ The feature cache of ADR-0024 is the only cache, so Prefect's own is off.
 
 ### Alternatives considered
 
-- Final fit on `train` and `val`: uses newer data, but the thresholds would then be chosen on rows the
-  model has learned, or belong to a different model.
+- Final fit on `train` and `val`: uses newer data, but the thresholds would then be chosen on rows
+  the model has learned, or belong to a different model.
 - Thresholds from `holdout`: `false_decline_rate` would then be optimistic.
 - Cross-validation over time: steadier scores, but several times the training time.
 - Keeping the best trial's model: saves one fit, but every trial's model must be held or stored.
@@ -772,7 +776,8 @@ partitions. Pauses between events are the gaps in event time divided by `--speed
 - A reader that ignores `available_at` sees labels from the future.
 - Replaying the same days sends them again, so the scoring consumer must drop repeats.
 - A changed `delay_days` affects labels that exist only once their days are replayed (ADR-0045).
-- The messages carry every ingested column, including the birth date, job and city of the card holder.
+- The messages carry every ingested column, including the birth date, job and city of the card
+  holder.
 
 ## ADR-0030: Topics created with rpk, tables with numbered SQL files
 
@@ -843,13 +848,13 @@ position of the original.
 
 ### Alternatives considered
 
-- Raising Kafka's size limits for the DLQ: only moves the limit, as compressed messages have no fixed
-  size.
+- Raising Kafka's size limits for the DLQ: only moves the limit, as compressed messages have no
+  fixed size.
 - Auto-commit: can commit an event that was never scored.
 - The state first, then the decision: a crash in between loses the decision.
 - Kafka transactions: do not cover Postgres or Redis.
-- Card state in Postgres, in the same transaction as the decision: one atomic write, but slower reads
-  for every event.
+- Card state in Postgres, in the same transaction as the decision: one atomic write, but slower
+  reads for every event.
 - Committing in batches: faster, but repeats more events after a crash.
 
 ### Consequences
@@ -865,9 +870,10 @@ position of the original.
 - This covers a crash of the scorer, not of Redis. Redis writes its file to disk once per second, so
   if Redis or the machine dies, card states can lack the last second of committed events.
   `--appendfsync always` would close the gap, at the cost of a disk write per event.
-- The rest of an oversized invalid message exists only on `transactions`, until Kafka deletes it there.
-- With a backlog, Kafka delivers one partition after another. Each card stays in order, but the clock
-  can run far ahead of events that wait in other partitions.
+- The rest of an oversized invalid message exists only on `transactions`, until Kafka deletes it
+  there.
+- With a backlog, Kafka delivers one partition after another. Each card stays in order, but the
+  clock can run far ahead of events that wait in other partitions.
 - An event that Redis or Postgres cannot store would stop the scorer on every retry, so
   `TransactionEvent` limits `trans_num` and rejects times that have no UTC equivalent.
 
@@ -934,8 +940,8 @@ value stops the scorer.
 - Shadow row and decision in one database transaction: one commit fewer, but the decision then waits
   for the challenger.
 - Reading Redis at every event: a change applies at once, but costs a round trip per event.
-- Refreshing after a time instead of a number of events: also bounds the delay on a quiet stream, but
-  adds a wall-clock read to the scorer (ADR-0003).
+- Refreshing after a time instead of a number of events: also bounds the delay on a quiet stream,
+  but adds a wall-clock read to the scorer (ADR-0003).
 
 ### Consequences
 
@@ -943,33 +949,35 @@ value stops the scorer.
   wait for them, but events queued behind it do.
 - On a quiet stream a change can take long to apply, because it waits for up to 99 more events. This
   also holds for a rollback to 0%. A restart applies it at once.
-- `shadow_scores` has fewer rows than `decisions` if the challenger failed, so a comparison must join
-  on `trans_num`.
+- `shadow_scores` has fewer rows than `decisions` if the challenger failed, so a comparison must
+  join on `trans_num`.
 - A challenger that fails on events it must decide as canary still stops the scorer.
 
 ## ADR-0034: Feature parity measured on the running scorer
 
 ### Context
 
-The batch builder and the scorer call the same feature code, but they can still differ: through JSON,
-Kafka order, Redis, the versions in the image, or a change to one path only. A parity test that never
-fails proves nothing, so it must also be shown to detect a small skew.
+The batch builder and the scorer call the same feature code, but they can still differ: through
+JSON, Kafka order, Redis, the versions in the image, or a change to one path only. A parity test
+that never fails proves nothing, so it must also be shown to detect a small skew.
 
 ### Decision
 
-`make verify-t17` sends 5,000 fixture transactions through Kafka to the scorer container and compares
-the features in the `decisions` table with the batch builder's. The tolerance is an absolute 1e-9.
+`make verify-t17` sends 5,000 fixture transactions through Kafka to the scorer container and
+compares the features in the `decisions` table with the batch builder's. The tolerance is an
+absolute 1e-9.
 
 A second test starts the same container with a short program that sets the 1h window to 3,500 s and
-then runs the scoring consumer. The batch builder runs in the test process and keeps the right window.
-The comparison must fail, and only in the three 1h features.
+then runs the scoring consumer. The batch builder runs in the test process and keeps the right
+window. The comparison must fail, and only in the three 1h features.
 
-The test uses the first Redis database without keys, from 14 downwards, and deletes only its own keys.
+The test uses the first Redis database without keys, from 14 downwards, and deletes only its own
+keys.
 
 ### Alternatives considered
 
-- The scorer in a thread of the test process: pytest's `monkeypatch` would work, but both paths would
-  share one Python, one NumPy and one `WINDOWS` dictionary, and the image would go untested.
+- The scorer in a thread of the test process: pytest's `monkeypatch` would work, but both paths
+  would share one Python, one NumPy and one `WINDOWS` dictionary, and the image would go untested.
 - `FLUSHDB` on a fixed database: always empty, but it deletes whatever else is there.
 - Evenly spaced rows over all 60 days: fewer transactions per hour, so fewer rows would show a wrong
   1h window.
@@ -978,8 +986,8 @@ The test uses the first Redis database without keys, from 14 downwards, and dele
 
 - The test needs `make up` and takes about 1.5 minutes, so it is part of `make verify-stack` only.
 - A run against an old image compares old code; `make verify-t17` builds the image first.
-- An error in the shared feature code changes both sides equally and stays hidden here. The unit tests
-  of `feature_engineering.py` cover that.
+- An error in the shared feature code changes both sides equally and stays hidden here. The unit
+  tests of `feature_engineering.py` cover that.
 
 ## ADR-0035: Consumer lag from Redpanda's offsets, only survived errors counted
 
@@ -1001,16 +1009,16 @@ The latency histogram has buckets from 5 ms to 30 s. Those above 1 s are for rep
 where events wait in the queue. The scorer serves its metrics on port 8000 of the
 host too, so `make docs-serve` moved to 8001.
 
-`make verify-t18` takes the queries from the dashboard file and runs them during a replay, on a scorer
-and a Prometheus container of its own.
+`make verify-t18` takes the queries from the dashboard file and runs them during a replay, on a
+scorer and a Prometheus container of its own.
 
 ### Alternatives considered
 
 - Lag measured by the scorer: no broker metrics needed, but it is missing while the scorer is down.
-- Redpanda's own lag metric: a simpler query, but it needs a cluster setting and is updated only every
-  60 s by default.
-- Counting fatal errors before the exit: the process ends before the next scrape, so the counter would
-  stay at 0 and look healthy.
+- Redpanda's own lag metric: a simpler query, but it needs a cluster setting and is updated only
+  every 60 s by default.
+- Counting fatal errors before the exit: the process ends before the next scrape, so the counter
+  would stay at 0 and look healthy.
 - A test replay through the real scorer: no extra containers, but test data would reach the real
   topics, tables and graphs.
 
@@ -1032,9 +1040,9 @@ image has no rpk.
 
 ### Decision
 
-`create_topics` uses the admin client of `confluent-kafka`, built in `clients/kafka.py`. `make topics`
-and the Job `fraudstream-create-topics` run the same module. Existing topics are accepted, and a wrong
-number of partitions still fails.
+`create_topics` uses the admin client of `confluent-kafka`, built in `clients/kafka.py`. `make
+topics` and the Job `fraudstream-create-topics` run the same module. Existing topics are accepted,
+and a wrong number of partitions still fails.
 
 ### Alternatives considered
 
@@ -1043,29 +1051,31 @@ number of partitions still fails.
 
 ### Consequences
 
-- `make topics` works with any broker that `KAFKA_BOOTSTRAP_SERVERS` names, not only the Compose stack.
+- `make topics` works with any broker that `KAFKA_BOOTSTRAP_SERVERS` names, not only the Compose
+  stack.
 - rpk is still used by tests, to delete topics and read messages.
 
 ## ADR-0037: Own manifests on kind, deployed in labelled steps
 
 ### Context
 
-The whole system must run on Kubernetes locally, and later on AWS with the same manifests. The scorer
-stops at once without topics, tables or a champion, and Kubernetes would then restart it with growing
-pauses.
+The whole system must run on Kubernetes locally, and later on AWS with the same manifests. The
+scorer stops at once without topics, tables or a champion, and Kubernetes would then restart it with
+growing pauses.
 
 ### Decision
 
 `deploy/k8s/base` has every manifest, and `overlays/kind` only sets the image tags. The label
 `fraudstream/step` splits the resources into services, `setup` and `application`. `make kind-up`
-applies them in that order and waits after each. Between the last two it registers a champion, if there
-is none, by running the training pipeline on the test fixture from the host.
+applies them in that order and waits after each. Between the last two it registers a champion, if
+there is none, by running the training pipeline on the test fixture from the host.
 
 The scorer scales from 1 to 6 pods at 70% CPU, because `transactions` has 6 partitions. Prometheus
 finds the pods by DNS. One patch gives every pod the settings that the `restricted` Pod Security
 Standard asks for, plus a read-only root file system.
 
-The Secrets are built from `.env` and sent to kubectl on standard input. The API has only `/healthz`.
+The Secrets are built from `.env` and sent to kubectl on standard input. The API has only
+`/healthz`.
 
 ### Alternatives considered
 
@@ -1078,12 +1088,14 @@ The Secrets are built from `.env` and sent to kubectl on standard input. The API
 
 ### Consequences
 
-- The first champion is trained on 60 days of synthetic data. It proves that the deployment works, not
-  how well fraud is found.
-- A plain `kubectl apply -k` starts everything at once, including the test replay. Use `make kind-up`.
+- The first champion is trained on 60 days of synthetic data. It proves that the deployment works,
+  not how well fraud is found.
+- A plain `kubectl apply -k` starts everything at once, including the test replay. Use `make
+  kind-up`.
 - The databases, Redpanda and Redis run as single pods. Losing the cluster loses the data.
 - `base/prometheus.yml` repeats the scrape jobs of the Compose file with other addresses.
-- `make kind-up` restarts the pods that use images of this repository, because the tag never changes.
+- `make kind-up` restarts the pods that use images of this repository, because the tag never
+  changes.
 
 ## ADR-0038: CI runs the Makefile targets, with the stack from Docker Compose
 
@@ -1110,23 +1122,24 @@ with `docker compose run`, calls rpk with `docker compose exec` and loads models
 browser. The champion that it needs comes from the test fixture.
 
 The parity test compares two users of one `WINDOWS` dictionary, so a wrong value there changes both
-sides equally (ADR-0034). The job therefore starts with `make verify-t08`, which compares the features
-with fixed numbers.
+sides equally (ADR-0034). The job therefore starts with `make verify-t08`, which compares the
+features with fixed numbers.
 
 actionlint, hadolint and gitleaks have their versions in `.pre-commit-config.yaml` only. Actions are
 pinned to the commit of a release, because a tag can be moved to other code.
 
-`make audit-packages` ignores three vulnerabilities by name. None had a fixed release when it was added,
-the first two on 2026-12-24 and the third on 2026-12-30:
+`make audit-packages` ignores three vulnerabilities by name. None had a fixed release when it was
+added, the first two on 2026-12-24 and the third on 2026-12-30:
 
 - CVE-2026-92786 (LightGBM, high): a manipulated model file can write outside its memory while SHAP
   values are computed. The code computed none at that time. Since the reason codes it does;
   [ADR-0054](#adr-0054-three-shap-reasons-for-each-review-and-decline) has the new assessment.
-- CVE-2026-137940 (Pillow, medium): a manipulated image can crash a division of its pixels. Pillow is
-  installed for Matplotlib, which MLflow needs, and the project opens no images.
-- GHSA-g75f-g53v-794x (bleach): `linkify` with `parse_email=True` needs seconds of CPU time for a long
-  text. bleach is installed only for development, for the Kaggle command that downloads the data. That
-  command calls `bleach.clean`, never `linkify`, and the project does not use bleach itself.
+- CVE-2026-137940 (Pillow, medium): a manipulated image can crash a division of its pixels. Pillow
+  is installed for Matplotlib, which MLflow needs, and the project opens no images.
+- GHSA-g75f-g53v-794x (bleach): `linkify` with `parse_email=True` needs seconds of CPU time for a
+  long text. bleach is installed only for development, for the Kaggle command that downloads the
+  data. That command calls `bleach.clean`, never `linkify`, and the project does not use bleach
+  itself.
 
 ### Alternatives considered
 
@@ -1150,9 +1163,10 @@ Three checks need GitHub and are done by hand.
 1. Open a pull request. All seven jobs must be green.
 2. On a branch, change `"1h": SECONDS_PER_HOUR` to `"1h": 1800` in
    `src/fraudstream/features/feature_engineering.py` and open a pull request. The `parity` job must
-   fail at `make verify-t08`; `test` fails too. To see the parity test itself fail, undo that and add
-   these lines to `src/fraudstream/streaming/scoring_consumer.py`, below the imports. They change the
-   scorer only, so `make verify-t17` lists the mismatches, unless an earlier check stops the job:
+   fail at `make verify-t08`; `test` fails too. To see the parity test itself fail, undo that and
+   add these lines to `src/fraudstream/streaming/scoring_consumer.py`, below the imports. They
+   change the scorer only, so `make verify-t17` lists the mismatches, unless an earlier check stops
+   the job:
 
    ```python
    from fraudstream.features import feature_engineering
@@ -1183,22 +1197,22 @@ runs.
 ### Decision
 
 On each push to main, `build-and-push.yml` builds `scorer`, `api` and `mlflow` with Buildx for
-`linux/amd64` and `linux/arm64`. It pushes them to `ghcr.io/<owner>/fraudstream-<name>` with the full
-commit SHA as the only tag. The arm64 build runs in the QEMU emulator. The login is the job's own
-`GITHUB_TOKEN`, and only this workflow may write packages.
+`linux/amd64` and `linux/arm64`. It pushes them to `ghcr.io/<owner>/fraudstream-<name>` with the
+full commit SHA as the only tag. The arm64 build runs in the QEMU emulator. The login is the job's
+own `GITHUB_TOKEN`, and only this workflow may write packages.
 
 ### Alternatives considered
 
-- Native arm64 runners: faster than emulation, but each image needs two build jobs and one that joins
-  them. The Dockerfiles compile nothing, so emulation costs little.
+- Native arm64 runners: faster than emulation, but each image needs two build jobs and one that
+  joins them. The Dockerfiles compile nothing, so emulation costs little.
 - An extra tag `latest`: shorter to type, but it changes its meaning with each merge.
 
 ### Consequences
 
 - The workflow does not wait for `ci.yml`, so an image of a commit with a red check can exist.
 - A new Python package without an arm64 wheel would be compiled in the emulator, which is slow.
-- Layers are cached per image in the GitHub Actions cache, which GitHub limits to 10 GB per repository
-  by default.
+- Layers are cached per image in the GitHub Actions cache, which GitHub limits to 10 GB per
+  repository by default.
 
 ## ADR-0040: POST /score reads only and shares one function with the consumer
 
@@ -1261,8 +1275,8 @@ fewer requests.
 
 - Sending everything at once: the lag would then need about an hour, not 60 s, and p99 would only
   show the end of the last histogram bucket.
-- A fixed rate below the capacity: a useful latency, but the capacity must be known first. Added later
-  as a mode of its own (ADR-0042).
+- A fixed rate below the capacity: a useful latency, but the capacity must be known first. Added
+  later as a mode of its own (ADR-0042).
 - The isolated scorer of the tests: no test data in the real tables, but Prometheus does not scrape
   it.
 
@@ -1291,16 +1305,17 @@ says nothing about the latency at normal load, or about what more scorers would 
 `make load-test` takes a `MODE`; all modes write to one table.
 
 - `capacity` is the run of ADR-0041 and the default.
-- `steady` sends `steady_rate` events per second, evenly spaced: 100, about 65% of the capacity. Each
-  event has its own due time, so the sender keeps to the rate when the scorer is slow. Its p99 is the
-  latency to quote.
+- `steady` sends `steady_rate` events per second, evenly spaced: 100, about 65% of the capacity.
+  Each event has its own due time, so the sender keeps to the rate when the scorer is slow. Its p99
+  is the latency to quote.
 - `scale-out` repeats the capacity run with three containers of the Compose service `scorer`. They
-  share a consumer group, so each gets two of the six partitions. The test starts only once all three
-  have partitions and Prometheus scrapes all three.
+  share a consumer group, so each gets two of the six partitions. The test starts only once all
+  three have partitions and Prometheus scrapes all three.
 
 Prometheus finds the scorers by DNS, as in Kubernetes. A fixed address would reach only one of the
-three per scrape and mix their counters. The host port is a variable, because three containers cannot
-share port 8000. The latency histogram has finer buckets from 10 to 100 ms for the steady run.
+three per scrape and mix their counters. The host port is a variable, because three containers
+cannot share port 8000. The latency histogram has finer buckets from 10 to 100 ms for the steady
+run.
 
 ### Alternatives considered
 
@@ -1331,9 +1346,9 @@ drift, and above that distances, where higher means more. One gauge cannot show 
 
 ### Decision
 
-- `make drift` is a process of its own. It sets its `SimClock` to the latest decision in Postgres and
-  runs the flow once for each window that has passed. Windows start at the oldest decision and do not
-  overlap, so they do not depend on the speed of the replay or on restarts.
+- `make drift` is a process of its own. It sets its `SimClock` to the latest decision in Postgres
+  and runs the flow once for each window that has passed. Windows start at the oldest decision and
+  do not overlap, so they do not depend on the speed of the replay or on restarts.
 - The training pipeline saves 10,000 training rows and all holdout scores with each version.
 - The methods are fixed: Wasserstein distance for numbers, Jensen-Shannon distance for `category`. A
   feature has drifted from 0.1, Evidently's default for both.
@@ -1363,8 +1378,8 @@ drift, and above that distances, where higher means more. One gauge cannot show 
 - Nine of the 15 features come from the same amounts and counts of a card, so they drift together. A
   change of only one feature gives a share of 1/15, far below the alert threshold; `feature_drift`
   shows it. Tripled amounts in the transactions change the sums and maxima too and exceed it.
-- The scorer reads six partitions, which can be at different days during a fast replay. Decisions that
-  arrive after their window was checked are not counted.
+- The scorer reads six partitions, which can be at different days during a fast replay. Decisions
+  that arrive after their window was checked are not counted.
 - The first replayed week shows drift, because every card starts without a history.
 - Versions trained before this change have no reference and cannot be checked. The pipeline then
   stops with an error; the runbook says how to replace such a champion.
@@ -1375,9 +1390,9 @@ drift, and above that distances, where higher means more. One gauge cannot show 
 
 ### Context
 
-Drift shows that the traffic has changed, not that the decisions got worse. Only labels show that, and
-they arrive 30 days late. The `labels` table holds all of them from the start of a replay (ADR-0029).
-Analysts will add labels of their own, but the table allowed one label per transaction.
+Drift shows that the traffic has changed, not that the decisions got worse. Only labels show that,
+and they arrive 30 days late. The `labels` table holds all of them from the start of a replay
+(ADR-0029). Analysts will add labels of their own, but the table allowed one label per transaction.
 
 ### Decision
 
@@ -1387,12 +1402,12 @@ Analysts will add labels of their own, but the table allowed one label per trans
   `pipelines/event_time_schedule.py`, and both pipelines use it. A run uses the end of its day as
   "now", so a pipeline that is behind does not see later labels.
 - The window is the 30 days before "now", by `available_at`. Over the `replay` split it holds 252 to
-  429 frauds. With 7 days it would be 48 to 148, and the capture rate would move between 0.89 and 1.00
-  without a change of model ([results](results.md#live-performance)).
+  429 frauds. With 7 days it would be 48 to 148, and the capture rate would move between 0.89 and
+  1.00 without a change of model ([results](results.md#live-performance)).
 - The metrics use chargebacks only. Analysts look mostly at transactions that the model has flagged,
   so with their labels the capture rate would look better than it is.
-- The primary key of `labels` is `trans_num` with `source`, so an analyst's verdict is stored next to
-  the chargeback. A check allows no other sources.
+- The primary key of `labels` is `trans_num` with `source`, so an analyst's verdict is stored next
+  to the chargeback. A check allows no other sources.
 - Fraud without a decision counts as missed, because nobody stopped it.
 - The gauges have their own registry and port 8004, for the reasons in ADR-0043.
 
@@ -1409,10 +1424,11 @@ Analysts will add labels of their own, but the table allowed one label per trans
 
 ### Consequences
 
-- The metrics describe decisions that are 30 to 60 days old. Drift detection stays the early warning.
-- The window can mix model versions after a promotion or during a canary. `capture_rate` measures the
-  system as a whole. `capture_rate_by_version` (added with ADR-0049) splits it by the version that
-  made the decision, so a new champion is visible next to the old one. Alerts and the retrain
+- The metrics describe decisions that are 30 to 60 days old. Drift detection stays the early
+  warning.
+- The window can mix model versions after a promotion or during a canary. `capture_rate` measures
+  the system as a whole. `capture_rate_by_version` (added with ADR-0049) splits it by the version
+  that made the decision, so a new champion is visible next to the old one. Alerts and the retrain
   trigger still use the overall rate.
 - Declined transactions get chargeback labels too, because the data has a label for everything. In
   reality a declined payment has no chargeback, so its label would have to come from elsewhere.
@@ -1430,17 +1446,17 @@ no sudden change of fraud. The scoring consumer must not know that drift is simu
 ### Decision
 
 - The replayer applies the injector, so everything behind the `transactions` topic runs as usual.
-- `tactic_shift` and `volume_spike` change the table before the labels are stored and before `--start`
-  and `--end` select the period. Labels and messages come from the same rows, and a replay in several
-  parts gets the same drift as one in a single run.
+- `tactic_shift` and `volume_spike` change the table before the labels are stored and before
+  `--start` and `--end` select the period. Labels and messages come from the same rows, and a replay
+  in several parts gets the same drift as one in a single run.
 - `malformed` changes the finished JSON, because a broken message cannot be a `TransactionEvent`.
 - Rows before the start are set aside and joined again unchanged. Only the rows after it are sorted
   again, because moved transactions change their order.
 - The low-fraud categories come from `train`, where the champion learned that they are safe. They do
   not depend on the start.
 - `volume_spike` converts rows instead of adding them, so the number of transactions stays the same
-  and only the fraud rate moves. Each converted row copies one real fraud, which keeps category, merchant,
-  amount and time of day plausible together.
+  and only the fraud rate moves. Each converted row copies one real fraud, which keeps category,
+  merchant, amount and time of day plausible together.
 - `write_labels` replaces a stored label that differs. With `DO NOTHING`, labels from an earlier
   replay would contradict the injected transactions.
 
@@ -1448,15 +1464,15 @@ no sudden change of fraud. The scoring consumer must not know that drift is simu
 
 - Injecting in the scorer: no second copy of the data, but test code in the live path.
 - Writing drifted Parquet files: easy to inspect, but one 139 MB file per injector and start.
-- New IDs for injected rows, as in the load test: no clash with earlier decisions, but the cards would
-  lose their history on the first day of drift.
+- New IDs for injected rows, as in the load test: no clash with earlier decisions, but the cards
+  would lose their history on the first day of drift.
 
 ### Consequences
 
 - Days that were already scored keep their old decisions, because the scorer drops repeats. Inject
   drift only into days that have not been replayed.
-- `tactic_shift` changes only the fraud, 0.4% of the transactions. The features of a week hardly move,
-  so the live metrics must reveal it, 30 days later.
+- `tactic_shift` changes only the fraud, 0.4% of the transactions. The features of a week hardly
+  move, so the live metrics must reveal it, 30 days later.
 - Broken messages have a label but no decision, so fraud among them counts as missed.
 - The random choices of `malformed` follow the order of sending, so a replay in several parts breaks
   other messages than one in a single run. The share is the same.
@@ -1466,9 +1482,9 @@ no sudden change of fraud. The scoring consumer must not know that drift is simu
 ### Context
 
 The system measures drift every week and the live capture rate every day, but nothing acted on them.
-The two measurements miss different things. With about 0.4% fraud, a new fraud tactic changes too few
-rows to move the distribution of any feature, while the seasonal rush in December moves many features
-and leaves the capture rate where it was.
+The two measurements miss different things. With about 0.4% fraud, a new fraud tactic changes too
+few rows to move the distribution of any feature, while the seasonal rush in December moves many
+features and leaves the capture rate where it was.
 
 ### Decision
 
@@ -1479,8 +1495,8 @@ and leaves the capture rate where it was.
 - The baseline is the capture rate on `holdout` at the version's own review threshold. The training
   pipeline stores it as the tag `capture_rate`, so a new champion brings its own.
 - `make retrain-trigger` is a process of its own that reads the gauges on ports 8003 and 8004. The
-  pipelines stay the only place where the values are computed. They now also export the event time of
-  their values, because the time of reading says nothing during a replay.
+  pipelines stay the only place where the values are computed. They now also export the event time
+  of their values, because the time of reading says nothing during a replay.
 - `capture_rate` is compared only from 50 frauds on, as drift is only compared from 1,000 decisions
   on. On the first day with labels there were 3 frauds, and one missed fraud would have fired.
 - The cooldown is 30 simulated days, the delay of the labels. Before that, no label exists for any
@@ -1513,8 +1529,8 @@ and leaves the capture rate where it was.
   [ADR-0047](#adr-0047-promotion-gate-on-cost-and-the-rise-of-false-declines) changes that rule.
 - After a successful promotion, `capture_rate` stays low until the labels of the old decisions have
   left its 30-day window. This can take 60 days, so one unnecessary trigger is possible.
-- A new champion brings its own baseline. One that is promoted while it still misses a new tactic has
-  a low one, and the capture signal is then less sensitive.
+- A new champion brings its own baseline. One that is promoted while it still misses a new tactic
+  has a low one, and the capture signal is then less sensitive.
 - December fires on `drift_share` every year. This is reported apart from false triggers.
 - `holdout` has fewer than 30 frauds in most categories, so the slice check of the gate is noisier
   than for `make train`.
@@ -1574,8 +1590,8 @@ worse model in place protects nobody. The rollout already compared the two model
 
 - The model retrained after `tactic_shift` passes: 7,935 instead of 25,759 dollars in 14 days, with
   a false decline rate of 0.46% ([results](results.md#gate-on-cost-after-tactic_shift)).
-- **Nothing limits the false decline rate itself any more.** Each promotion may add up to 1 point, so
-  several in a row can add up. Each of them must also cost less than the one before.
+- **Nothing limits the false decline rate itself any more.** Each promotion may add up to 1 point,
+  so several in a row can add up. Each of them must also cost less than the one before.
 - On BAF, the retraining for month 4 now passes, with a false decline rate of 10.0% against 13.4%
   ([results](results.md#baf-drift-benchmark)).
 - The result depends on `fp_cost`, which is an assumption. A higher value makes the gate stricter.
@@ -1643,8 +1659,8 @@ version became champion for all traffic at once.
 ### Decision
 
 - A retraining that passes the gate sets the alias `challenger`. The trigger then runs
-  `rollout_pipeline`: 3 days of shadow mode, then 10%, 50% and 100% for 3 days each. `make train` still
-  promotes at once, because it has no event time and must work before the first replay.
+  `rollout_pipeline`: 3 days of shadow mode, then 10%, 50% and 100% for 3 days each. `make train`
+  still promotes at once, because it has no event time and must work before the first replay.
 - The rollout runs inside the trigger and blocks it. It takes 12 simulated days and the cooldown is
   30, so no trigger is lost.
 - Decline rates come from Postgres, not from `decisions_total`: the counter has no event time and
@@ -1655,15 +1671,15 @@ version became champion for all traffic at once.
 - Latency and errors come from the scorer's metrics in Prometheus, which adds up several scorers and
   survives their restarts. `event_to_decision_seconds` got the label `model_role` for this.
 - The decline limit is the gate's `max_false_decline_increase`, so there is one number for how many
-  more customers may be turned away. Labels arrive too late to tell false declines from caught fraud,
-  so every additional decline counts as if it were false. Both limit how far the challenger is above
-  the champion.
+  more customers may be turned away. Labels arrive too late to tell false declines from caught
+  fraud, so every additional decline counts as if it were false. Both limit how far the challenger
+  is above the champion.
 - Unknown values and fewer than 200 decisions per model stop the rollout. It never goes on
   unchecked.
 - There is no check at 100%, because the champion decides nothing there. The metrics are stored.
-- `promote` moves the alias, waits for two looks of the scorer at the aliases (60 s of real time) and
-  then sets `canary_pct` to 0. In the other order, the old champion would decide everything until the
-  scorer has loaded the new one.
+- `promote` moves the alias, waits for two looks of the scorer at the aliases (60 s of real time)
+  and then sets `canary_pct` to 0. In the other order, the old champion would decide everything
+  until the scorer has loaded the new one.
 - Every other end sets `canary_pct` to 0 and turns shadow mode off, also an error or Ctrl+C.
 
 ### Alternatives considered
@@ -1675,14 +1691,16 @@ version became champion for all traffic at once.
   the rollout must always stop, or the other way round.
 - A statistical test instead of fixed limits: says whether a difference is real, not whether it
   matters, and with 7,000 transactions per step a harmless one is soon real.
-- Longer steps, until the first labels arrive: at least 30 more days in which new fraud gets through.
+- Longer steps, until the first labels arrive: at least 30 more days in which new fraud gets
+  through.
 
 ### Consequences
 
 - A version with a clear gain in caught fraud can fail the decline check only if it declines 1
-  percentage point more of all traffic. With 0.4% fraud, caught fraud explains less than half of that.
-- The end of a step is the time of the latest decision. With a backlog, that is ahead of transactions
-  on other partitions, so replay at a speed that the scorer keeps up with.
+  percentage point more of all traffic. With 0.4% fraud, caught fraud explains less than half of
+  that.
+- The end of a step is the time of the latest decision. With a backlog, that is ahead of
+  transactions on other partitions, so replay at a speed that the scorer keeps up with.
 - With a long queue, the p99 of both models is the end of the last bucket, 30 s, and their ratio
   says nothing.
 - A challenger that raises an error in shadow mode is counted. One that raises only while it decides
@@ -1726,20 +1744,20 @@ rollback, because the promotion gate keeps bad models out.
 
 ### Alternatives considered
 
-- A health check at every look instead of at the end of a step: finds a bad model sooner, but with the
-  few decisions of the first hours it would also stop good ones.
+- A health check at every look instead of at the end of a step: finds a bad model sooner, but with
+  the few decisions of the first hours it would also stop good ones.
 - Asking whether the scorer is up instead of a timeout: a scorer that restarts in a loop is up
   some of the time.
-- The timeout in the shadow step too: the challenger decides nothing there and its errors are caught,
-  so a standstill is not its doing.
+- The timeout in the shadow step too: the challenger decides nothing there and its errors are
+  caught, so a standstill is not its doing.
 - A lower threshold than 0.05 for the bad version: works as well, but the right value is near 0 and
   depends on the champion.
 - Prometheus Pushgateway for the process of a rollout by hand: one more service, for a wait of 20 s.
 
 ### Consequences
 
-- A paused replay looks like a crashed scorer, and so does a long backlog on the other partitions. Both
-  end the canary. That costs a rollout, not customers.
+- A paused replay looks like a crashed scorer, and so does a long backlog on the other partitions.
+  Both end the canary. That costs a rollout, not customers.
 - After a rollback, a crashed scorer reads `canary_pct` 0 when it starts again. The champion then
   decides the transaction that stopped it.
 - `rollbacks_total` starts at 0 with each process. The history is in `rollout_events`.
@@ -1749,9 +1767,9 @@ rollback, because the promotion gate keeps bad models out.
 
 ### Context
 
-The health check of a rollout (ADR-0049) stopped a challenger whose p99 latency was more than 1.5 times
-the champion's. In CI this stopped a healthy one: 27.4 ms against 14.6 ms. At a share of 10% the
-challenger had 251 decisions, so its p99 depended on the slowest two or three. A brief pause of
+The health check of a rollout (ADR-0049) stopped a challenger whose p99 latency was more than 1.5
+times the champion's. In CI this stopped a healthy one: 27.4 ms against 14.6 ms. At a share of 10%
+the challenger had 251 decisions, so its p99 depended on the slowest two or three. A brief pause of
 the machine is the likely cause, which was not proven.
 
 ### Decision
@@ -1774,7 +1792,8 @@ the machine is the likely cause, which was not proven.
 
 ### Consequences
 
-- A challenger that is up to 50 ms slower at p99 passes, even if that is several times the champion's.
+- A challenger that is up to 50 ms slower at p99 passes, even if that is several times the
+  champion's.
 - With few decisions, a pause of more than 50 ms can still stop a good challenger. That costs a
   rollout, not customers.
 
@@ -1783,8 +1802,8 @@ the machine is the likely cause, which was not proven.
 ### Context
 
 The benchmark should show how the project's own drift detection and promotion gate behave on real
-changes over time. Both read Sparkov's columns by name. BAF has other ones, and no amounts, since its
-rows are applications for a bank account.
+changes over time. Both read Sparkov's columns by name. BAF has other ones, and no amounts, since
+its rows are applications for a bank account.
 
 ### Decision
 
@@ -1815,13 +1834,13 @@ rows are applications for a bank account.
 ### Consequences
 
 - Turning away an applicant costs $15 here, against a credit limit of at least $190. The cheapest
-  threshold is then very low: the champion declines 9% to 13% of the legitimate applications. The gate
-  compares the two models, so it still tells whether a retraining is better, but no bank would use
-  either of them with these settings.
+  threshold is then very low: the champion declines 9% to 13% of the legitimate applications. The
+  gate compares the two models, so it still tells whether a retraining is better, but no bank would
+  use either of them with these settings.
 - The threshold is one of 0.01, 0.02 and so on, and the best one is near 0.02. One step changes the
   false decline rate by several points, so `fdr_increase` depends much on that choice.
-- The final model has seen one month more than the model that its threshold was chosen for. Its scores
-  can be spread differently.
+- The final model has seen one month more than the model that its threshold was chosen for. Its
+  scores can be spread differently.
 - The benchmark takes the labels of a month as known when the next one starts. In the live system
   they arrive after 30 days.
 - `score_psi` is not measured. The champion is trained on every row before month 3, so there are no
@@ -1894,25 +1913,25 @@ part per feature.
 - `shap.TreeExplainer` explains the model that made the decision. The 3 features with the largest
   absolute SHAP value are stored in `decisions.reasons`, sent on the topic `decisions` and returned
   by `POST /score`.
-- Only reviews and declines are explained, about 0.6% of the real transactions. Shadow scores are not,
-  because nobody acts on them.
+- Only reviews and declines are explained, about 0.6% of the real transactions. Shadow scores are
+  not, because nobody acts on them.
 - The model watcher builds the explainer in its own thread, before it swaps the model. A challenger
   that cannot be explained counts as one that cannot be loaded, so the champion goes on.
-- A reason keeps its sign. A feature that lowered the score can be among the three, and its text then
-  ends in `(lowers the risk)`.
-- The texts are format strings in `config/reason_text.yaml`. Each is tried at the start, so a mistake
-  there stops the scorer before its first transaction, not at the first decline.
-- `make verify-t31-latency` compares the latest steady run in `docs/results.md` with the first one on
-  the same machine. Changed on 2026-12-29: until then, the first row of the table was the reference,
-  so after Docker got more memory, new runs were ignored. The first run after such a change is now the
-  reference, and nothing compares it with the runs before the change.
-  It is run by hand, like the load tests, and is not part of `make verify`, `make verify-stack` or
-  CI: the result depends on the machine and on what else runs there.
+- A reason keeps its sign. A feature that lowered the score can be among the three, and its text
+  then ends in `(lowers the risk)`.
+- The texts are format strings in `config/reason_text.yaml`. Each is tried at the start, so a
+  mistake there stops the scorer before its first transaction, not at the first decline.
+- `make verify-t31-latency` compares the latest steady run in `docs/results.md` with the first one
+  on the same machine. Changed on 2026-12-29: until then, the first row of the table was the
+  reference, so after Docker got more memory, new runs were ignored. The first run after such a
+  change is now the reference, and nothing compares it with the runs before the change. It is run by
+  hand, like the load tests, and is not part of `make verify`, `make verify-stack` or CI: the result
+  depends on the machine and on what else runs there.
 
 ### The LightGBM vulnerability
 
-`make audit-packages` still ignores CVE-2026-92786 (high): a manipulated model file can make LightGBM
-write outside its memory while it computes SHAP values. Checked again on 2026-12-27:
+`make audit-packages` still ignores CVE-2026-92786 (high): a manipulated model file can make
+LightGBM write outside its memory while it computes SHAP values. Checked again on 2026-12-27:
 
 - **There is no fixed release.** 4.7.0 is the latest version and is affected. The
   [issue](https://github.com/lightgbm-org/LightGBM/issues/7357) is open, and the
@@ -1920,8 +1939,9 @@ write outside its memory while it computes SHAP values. Checked again on 2026-12
 - **The vulnerable code now runs.** For a LightGBM model, `TreeExplainer` calls LightGBM's own
   `predict(pred_contrib=True)`.
 - **An attacker cannot reach it with a transaction.** The bug needs a model file with invalid node
-  numbers. The scorer and the API load models only by version from our MLflow registry, and only this
-  repository's pipelines write versions there. No message, request or setting names a model file.
+  numbers. The scorer and the API load models only by version from our MLflow registry, and only
+  this repository's pipelines write versions there. No message, request or setting names a model
+  file.
 - **What remains is write access to the registry.** MLflow has no login. It listens on 127.0.0.1, or
   inside the kind cluster, so any program there can register a model. Such a program could already
   change every decision with a valid model; the bug would add control over the scorer process, which
@@ -1944,7 +1964,8 @@ registered. Upgrade LightGBM and remove the exception as soon as a fixed release
 
 ### Consequences
 
-- An explained decision takes about 7 ms longer. The numbers are in [Results](results.md#reason-codes).
+- An explained decision takes about 7 ms longer. The numbers are in
+  [Results](results.md#reason-codes).
 - Building an explainer takes about 0.6 s in the watcher's thread. It shares the interpreter with
   scoring, so a few decisions during a swap can be slower.
 - SHAP values describe the model, not the cause of a fraud. Related features, such as the three
@@ -1963,8 +1984,8 @@ analysts judge mostly what the model has flagged, so their labels are a biased s
 ### Decision
 
 - **Login.** One account, from three settings that only the API reads (`ConsoleSettings`), so the
-  scorer and the pipelines start without them. The API stops at the start if one is missing or if the
-  hash is not a bcrypt hash.
+  scorer and the pipelines start without them. The API stops at the start if one is missing or if
+  the hash is not a bcrypt hash.
 - **Session.** A JWT, signed with HS256 and valid for 8 hours, in a cookie with `HttpOnly`, `Secure`
   and `SameSite=Strict`. It ends in real time. This is an exception to the event-time rule like the
   latency metrics: the simulated clock can stand still or run 1,000 times faster.
@@ -1973,19 +1994,20 @@ analysts judge mostly what the model has flagged, so their labels are a biased s
 - **`POST /score` stays outside `/api`** and without a login, for the load test. A test fails if
   Compose publishes the port anywhere but on 127.0.0.1.
 - **Stream.** Server-sent events with FastAPI's own `EventSourceResponse`. Each connection has a
-  consumer group with a random name that starts at the latest offset and commits nothing. The messages
-  are passed on unchanged.
+  consumer group with a random name that starts at the latest offset and commits nothing. The
+  messages are passed on unchanged.
 - **Queue pages** start after the last `trans_num` of the page before, not at a row number. New
   decisions and verdicts therefore neither repeat nor hide an entry.
-- **Verdicts** are rows with the source `analyst`. The same verdict again changes nothing, another one
-  replaces it. `available_at` is the latest event time in `decisions`, as the verdict is known at once.
+- **Verdicts** are rows with the source `analyst`. The same verdict again changes nothing, another
+  one replaces it. `available_at` is the latest event time in `decisions`, as the verdict is known
+  at once.
 - **Alerts** are null, not an empty list, if Prometheus does not answer.
 
 ### Alternatives considered
 
 - A session table in Postgres: a session could be ended early, but each request would need a query.
-- WebSockets for the stream: they also carry messages from the browser, which nothing here needs, and
-  the browser does not reconnect by itself.
+- WebSockets for the stream: they also carry messages from the browser, which nothing here needs,
+  and the browser does not reconnect by itself.
 - One consumer in the API that serves all connections: fewer connections to Kafka, but code for slow
   and leaving clients, for a console with one account.
 - Only the first verdict counts: an analyst could not correct a mistake.
@@ -2000,8 +2022,8 @@ analysts judge mostly what the model has flagged, so their labels are a biased s
 - A new `CONSOLE_JWT_SECRET` ends every session. A new password alone does not.
 - `.env.example` has a public password hash and key, so that CI can start the API. They must be
   replaced, like the other passwords in that file.
-- A stream ends when Kafka reports an error; the browser connects again. Decisions made meanwhile are
-  missing in the stream, but not in the queue.
+- A stream ends when Kafka reports an error; the browser connects again. Decisions made meanwhile
+  are missing in the stream, but not in the queue.
 - A stop of the API waits at most 3 seconds for open streams.
 - While MLflow does not answer, `/api/model/status` waits for the retries of its client.
 
@@ -2063,24 +2085,25 @@ everything the same weight.
 ### Context
 
 One browser test must follow a transaction from the live feed to the `labels` table, with the real
-API. The containers of `make api` and `make scorer` do not fit: they use the login in `.env`, the real
-topics and tables, and need a trained champion. A test there would put verdicts next to real ones.
+API. The containers of `make api` and `make scorer` do not fit: they use the login in `.env`, the
+real topics and tables, and need a trained champion. A test there would put verdicts next to real
+ones.
 
 ### Decision
 
 - **One command.** `npx playwright test` starts `tests/fixtures/review_backend.py`, which needs only
   `make up`. It reuses the isolated scorer of the integration tests: own topics, schema, cards and a
   small model.
-- **The API runs in the test process**, with the same application code and the real services. It gets
-  a random password and signing key, which exist only in memory.
-- **One line per request over stdin and stdout.** The test asks for the replay when the feed is open,
-  and for the labels at the end.
+- **The API runs in the test process**, with the same application code and the real services. It
+  gets a random password and signing key, which exist only in memory.
+- **One line per request over stdin and stdout.** The test asks for the replay when the feed is
+  open, and for the labels at the end.
 - **The end of stdin means clean up.** This also happens when Playwright is killed. A signal would
   end a process on Windows without any clean-up.
 - **The replay takes about 24 seconds**, one simulated hour per second. The stream sends only new
   decisions, so the replay must outlast the connection of the page.
-- **A CI job of its own**, `e2e`. It runs beside `parity`, which is the slowest job already. It starts
-  with `make verify-t33`, the only job that lints the console and runs its component tests.
+- **A CI job of its own**, `e2e`. It runs beside `parity`, which is the slowest job already. It
+  starts with `make verify-t33`, the only job that lints the console and runs its component tests.
 
 ### Alternatives considered
 
@@ -2092,8 +2115,8 @@ topics and tables, and need a trained champion. A test there would put verdicts 
 
 ### Consequences
 
-- The tests with made-up answers stay in `console.spec.ts` and in `make verify`. `make verify-t34` is
-  part of `make verify-stack`.
+- The tests with made-up answers stay in `console.spec.ts` and in `make verify`. `make verify-t34`
+  is part of `make verify-stack`.
 - Ports 4173 and 4174 must be free, so only one run at a time is possible.
 - Redpanda removes the empty consumer groups of a run by itself after some minutes. MLflow keeps the
   deleted experiment in its trash, as after the other integration tests.
@@ -2112,8 +2135,8 @@ ingress controller.
 - **One origin.** nginx serves the build and forwards `/api/` to the API with `proxy_buffering off`.
   No other path is forwarded.
 - **The address of the API is a variable**, `API_ADDRESS`, because Compose and Kubernetes name it
-  differently. nginx looks it up every 5 seconds; otherwise, it would keep the address of a container
-  that has been replaced.
+  differently. nginx looks it up every 5 seconds; otherwise, it would keep the address of a
+  container that has been replaced.
 - **No reused connections to the API.** uvicorn closes idle ones after 5 seconds. nginx could pick
   one at that moment, and a verdict would fail.
 - **The official nginx image as user 101.** Only `/tmp` is written, so the root file system can be
@@ -2121,8 +2144,8 @@ ingress controller.
 - **Contour for the Ingress**, in `overlays/kind` only. The Ingress leads to nginx, not to the API,
   so the rule about `/api` exists once. Port 80 of the node is port 8088 on 127.0.0.1.
 - **The browser test of ADR-0057 also runs on kind**, against the scorer, API and tables of the
-  cluster. The password behind the hash in `.env` is unknown, so the test puts a login of its own into
-  the Secret and restores the old one at the end.
+  cluster. The password behind the hash in `.env` is unknown, so the test puts a login of its own
+  into the Secret and restores the old one at the end.
 - **A stopped pod serves for 5 more seconds.** The browser test showed that requests got a 502 while
   a restarted API was replaced: the Service still led to the old pod, which had stopped listening.
 
@@ -2130,17 +2153,58 @@ ingress controller.
 
 - The unprivileged nginx image: nothing to configure for the user, but its newest 1.30 release was
   three versions behind.
-- The API serves the files: no proxy at all, but a new image of the API for each change of the console.
+- The API serves the files: no proxy at all, but a new image of the API for each change of the
+  console.
 - ingress-nginx: the best known controller, but it is retired and gets no more fixes.
 - `kubectl port-forward` to the console: no controller, but nothing of the Ingress would be tested.
 
 ### Consequences
 
-- kind publishes ports only for a new cluster. `make kind-up` therefore stops at an older one and asks
-  for `make kind-down`, instead of deleting it by itself.
+- kind publishes ports only for a new cluster. `make kind-up` therefore stops at an older one and
+  asks for `make kind-down`, instead of deleting it by itself.
 - FastAPI also sends `X-Accel-Buffering: no`, and nginx passes chunks on even with buffering. The
-  setting alone is therefore not what the stream test proves; the test fails if events are held back,
-  as with gzip on the stream.
+  setting alone is therefore not what the stream test proves; the test fails if events are held
+  back, as with gzip on the stream.
 - The fixture replay on kind takes 24 seconds instead of one, so that a browser can watch it. It
   replays 2019-02-22, because 2019-02-20, its earlier day, has no fraud to review.
 - Without HTTPS, the console works only on this machine, because the session cookie is secure.
+
+## ADR-0059: Documents that repeat the code are generated or checked
+
+### Context
+
+The README shows numbers from `docs/results.md`, the API page shows the schema, the code tour names
+functions, and the demo prints its guide. Each copy becomes wrong with the next change of its
+source, and nobody notices.
+
+### Decision
+
+- **Generated:** `scripts/generate_api_docs.py` writes `docs/api.md` from the OpenAPI schema, and
+  `scripts/results_table.py` writes the results table of the README from named cells of
+  `docs/results.md`. Descriptions and examples of the API are in the code.
+- **Checked:** `make verify-t36` fails if a generated page is old, a headline number is not in the
+  section it links to, a function in the code tour cannot be imported, a Make target or file in the
+  README does not exist, or a deep dive of the interview guide has no row in the code tour.
+- **Read at run time:** `scripts/run_demo.py` reads titles, durations and talking points from
+  `docs/demo-guide.md`.
+- **`make demo` ingests the data if the Parquet file is missing**, so that the three commands of the
+  quickstart are enough on a new machine. `FAST=1` needs no data and skips this.
+- **AWS costs are list prices**, marked as an estimate, because nothing has been deployed there.
+
+### Alternatives considered
+
+- mkdocstrings and an OpenAPI plugin for MkDocs: less code, but the pages would exist only on the
+  built site and not in the repository on GitHub.
+- Numbers typed into the README: simplest, but they would differ after the next measurement.
+- The README as a template that is filled in completely: more places for errors, for one table.
+
+### Consequences
+
+- A new measurement needs `make results-table`, and a change of the API needs `make api-docs`. The
+  check says so.
+- The checks prove that names and numbers match, not that a sentence is true. Text still needs a
+  reader.
+- Renaming a column or section in `docs/results.md` breaks the table, with a message that names the
+  row.
+- `docs/images/demo.gif` shows pictures of the console with sample data until a recording replaces
+  it.
